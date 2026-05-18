@@ -13,8 +13,9 @@
   "prompt": "...",                                  // verbatim user prompt
   "rubric": {                                       // judge runner input
     "criteria": "...",                              // pass criteria in plain English
-    "must_include": ["...", "..."],                 // optional substring/regex hints for judge
-    "must_not_include": ["..."]
+    "must_include": ["...", "..."],                 // ALL substrings must appear
+    "must_include_any": ["...", "..."],             // AT LEAST ONE substring must appear (case-insensitive)
+    "must_not_include": ["..."]                     // NONE of these substrings may appear
   },
   "expected": {                                     // heuristic runner input (optional)
     "exact_match": "...",                           // ExactMatch runner

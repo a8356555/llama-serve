@@ -12,6 +12,7 @@ class EvalCase(BaseModel):
     rubric: dict = Field(default_factory=dict)
     expected: dict | None = None
     notes: str | None = None
+    adversarial: bool = False
 
 
 class RunnerScore(BaseModel):
