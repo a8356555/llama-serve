@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Colab-First Runbook — Path 1 / 2 / 3 端到端</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css">
+<style>
+  :root {
+    --fg: #1d1d1f;
+    --fg-muted: #555;
+    --bg: #ffffff;
+    --bg-alt: #f7f7f8;
+    --border: #e5e5e7;
+    --accent: #0a7cff;
+    --green: #1c8d4c;
+    --orange: #c46a00;
+    --red: #c62828;
+    --code-bg: #f6f8fa;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", "Segoe UI", Roboto, sans-serif;
+    color: var(--fg);
+    background: var(--bg);
+    line-height: 1.65;
+    font-size: 16px;
+  }
+  main {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 40px 24px 80px;
+  }
+  h1 { font-size: 2rem; margin: 0 0 .3em; letter-spacing: -0.01em; }
+  h2 {
+    font-size: 1.5rem;
+    margin: 2.5em 0 .6em;
+    padding-bottom: .3em;
+    border-bottom: 1px solid var(--border);
+    letter-spacing: -0.01em;
+  }
+  h3 {
+    font-size: 1.2rem;
+    margin: 2em 0 .5em;
+    color: var(--fg);
+  }
+  h4 {
+    font-size: 1rem;
+    margin: 1.5em 0 .4em;
+    font-weight: 600;
+  }
+  p, li { color: var(--fg); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 2.5em 0;
+  }
+  blockquote {
+    margin: 1em 0;
+    padding: .6em 1em;
+    background: var(--bg-alt);
+    border-left: 3px solid var(--accent);
+    color: var(--fg-muted);
+  }
+  blockquote p { margin: 0.3em 0; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.9em;
+    background: var(--code-bg);
+    padding: .12em .35em;
+    border-radius: 3px;
+  }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1em;
+    overflow-x: auto;
+    font-size: 0.86em;
+    line-height: 1.55;
+  }
+  pre code {
+    background: none;
+    padding: 0;
+    font-size: 1em;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 1em 0;
+    font-size: 0.94em;
+  }
+  th, td {
+    border: 1px solid var(--border);
+    padding: .55em .8em;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: var(--bg-alt); font-weight: 600; }
+  tr:nth-child(even) td { background: #fafafa; }
+  ul, ol { padding-left: 1.6em; }
+  li { margin: .25em 0; }
+  .toc {
+    background: var(--bg-alt);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1em 1.3em;
+    margin: 1.5em 0 2em;
+    font-size: 0.95em;
+  }
+  .toc h3 { margin: 0 0 .5em; font-size: 1rem; }
+  .toc ol { padding-left: 1.2em; margin: 0; }
+  .toc ol ol { margin-top: .2em; }
+  .checkpoint {
+    background: #effaf3;
+    border-left: 3px solid var(--green);
+    padding: .6em 1em;
+    margin: 1em 0;
+    border-radius: 0 4px 4px 0;
+  }
+  .checkpoint::before {
+    content: "✅ ";
+    font-weight: 600;
+  }
+  .motivation {
+    background: #eef5ff;
+    border: 1px solid #cfe1ff;
+    border-left: 4px solid var(--accent);
+    padding: 1em 1.4em;
+    margin: 1.5em 0 2em;
+    border-radius: 0 6px 6px 0;
+  }
+  .motivation h3 {
+    margin: 0 0 .6em;
+    font-size: 1.1rem;
+    color: var(--accent);
+  }
+  .motivation p:last-child { margin-bottom: 0; }
+  .ascii {
+    background: #0e1117;
+    color: #c9d1d9;
+    padding: 1em;
+    border-radius: 6px;
+    overflow-x: auto;
+    font-size: 0.78em;
+    line-height: 1.3;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    white-space: pre;
+  }
+  .meta {
+    font-size: 0.92em;
+    color: var(--fg-muted);
+    margin: 0 0 2em;
+  }
+  .meta strong { color: var(--fg); }
+  .phase {
+    margin: 2em 0;
+    padding: 1.2em 1.4em;
+    background: var(--bg-alt);
+    border-radius: 8px;
+  }
+  .phase h3 { margin-top: 0; }
+  .pill {
+    display: inline-block;
+    font-size: 0.75em;
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: var(--accent);
+    color: white;
+    margin-left: .4em;
+    vertical-align: middle;
+  }
+  .pill.time { background: var(--orange); }
+  .pill.cost { background: var(--green); }
+  .step-h {
+    font-weight: 600;
+    margin: 1em 0 .3em;
+    color: var(--fg);
+  }
+  @media print {
+    .toc { page-break-after: always; }
+    h2 { page-break-before: auto; }
+    pre, .ascii { white-space: pre-wrap; word-break: break-word; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Colab-First Runbook</h1>
+<h2 style="border:none; margin-top:0;">Path 1 / 2 / 3 端到端</h2>
+
+<p class="meta">
+<strong>Date:</strong> 2026-05-24 ·
+<strong>Purpose:</strong> 不需要本地 GPU，用 Colab Free + Mac + Modal 完成 W5-W10 的核心 inference / gateway / observability 工作 ·
+<strong>總時間:</strong> Path 1 (1.5 hr) + Path 2 (2-3 days) + Path 3 (2-3 days) ·
+<strong>成本:</strong> NT$0（Colab Free + Modal $30/月 free credits + ngrok free）
+</p>
+
+<div class="motivation">
+  <h3>Why 這份 Runbook 存在（真實 driver，不是 portfolio padding）</h3>
+  <p>LlamaServe 不是獨立的學習 project — 它是<strong>我手上幾個既有 LLM-based 專案共用的 infra</strong>：</p>
+  <ul>
+    <li><strong>ragq</strong>（OSS RAG quality eval CLI，Phase 7 distribution 中）— LLM-as-judge × 用戶 × 每日 evals 會讓 API 帳單線性放大，自架 8B judge 能省 75%+</li>
+    <li><strong>eval harness</strong>（本 repo W3-4）— 需要 SUT (system under test) 讓 50-prompt golden set 跑得起來</li>
+    <li><strong>agentic-music-stack</strong>（concept isolation / suno prompt grammar / arrangement density）— 每個 skill 都打 LLM</li>
+    <li>個人日常 RAG / 工具 — 隱私 + 成本 + 低延遲</li>
+  </ul>
+  <p>Path 1-3 對應到的真實痛點：</p>
+  <table style="margin: .8em 0; background: white;">
+    <thead><tr><th>Path</th><th>解的真實問題</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Path 1 vLLM</strong></td><td>ragq judge 跑哪、eval harness 打哪、music skills 路由到哪</td></tr>
+      <tr><td><strong>Path 2 Gateway</strong></td><td>multi-project 共用 model 不踩彼此 / 加 ragq 即時 quality gate / fallback 不讓 ragq 用戶看到 outage</td></tr>
+      <tr><td><strong>Path 3 Observability</strong></td><td>看跨專案 LLM 跑多少錢 / quality drift / SLO 守不守得住</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Interview narrative 寫得起來不是「我做了這個 project」</strong>，而是「我有 4 個 LLM 專案共用這個 infra，這是 cost / quality dashboard」。Anchor 是已經存在的需求，不是面試前生出來的。</p>
+</div>
+
+<div class="toc">
+  <h3>目錄</h3>
+  <ol>
+    <li><a href="#architecture">整體架構</a></li>
+    <li><a href="#prereq">Prerequisites 一次性設定</a></li>
+    <li>
+      <a href="#path1">PATH 1 ─ Colab vLLM + Mac Harness 端到端</a>
+      <ol>
+        <li><a href="#p1a">Phase 1A · Colab 啟動 vLLM</a></li>
+        <li><a href="#p1b">Phase 1B · Mac 寫 InferenceClient + driver</a></li>
+        <li><a href="#p1c">Phase 1C · 第一次 insight + commit</a></li>
+      </ol>
+    </li>
+    <li>
+      <a href="#path2">PATH 2 ─ LiteLLM Gateway</a>
+      <ol>
+        <li><a href="#p2a">Phase 2A · LiteLLM proxy 設定</a></li>
+        <li><a href="#p2b">Phase 2B · 改 Harness 走 Gateway</a></li>
+        <li><a href="#p2c">Phase 2C · Prefix-aware routing</a></li>
+        <li><a href="#p2d">Phase 2D · ragq quality gate integration</a></li>
+      </ol>
+    </li>
+    <li>
+      <a href="#path3">PATH 3 ─ Observability (OTel + ClickHouse + Grafana)</a>
+      <ol>
+        <li><a href="#p3a">Phase 3A · docker-compose stack</a></li>
+        <li><a href="#p3b">Phase 3B · Instrument LiteLLM</a></li>
+        <li><a href="#p3c">Phase 3C · Grafana dashboard</a></li>
+        <li><a href="#p3d">Phase 3D · 接 Harness 進 OTel</a></li>
+      </ol>
+    </li>
+    <li><a href="#outcome">全部走完的成果</a></li>
+    <li><a href="#faq">常見問題</a></li>
+  </ol>
+</div>
+
+<hr>
+
+<h2 id="architecture">整體架構</h2>
+
+<div class="ascii">
+                                  你的 Mac
+       ┌─────────────────────────────────────────────────────────┐
+       │                                                         │
+       │  ┌─── Path 2 LiteLLM Gateway (port 4000) ────────────┐  │
+       │  │                                                   │  │
+       │  │   Routes → cache → backpressure → ragq quality   │  │
+       │  │                                                   │  │
+       │  └──────────────────────┬────────────────────────────┘  │
+       │                         │                                │
+       │  ┌────────────────────  ▼  ────────────────────────────┐│
+       │  │ Eval Harness (Python) — calls Gateway              ││
+       │  └──────────────────────┬────────────────────────────┘  │
+       │                         │                                │
+       │  ┌────────── Path 3 docker-compose ─────────────────┐   │
+       │  │  otel-collector (4317) ← LiteLLM + vLLM 推 trace  │   │
+       │  │  ClickHouse (9000)                                │   │
+       │  │  Grafana (3000)                                   │   │
+       │  └───────────────────────────────────────────────────┘   │
+       │                                                         │
+       └───────────────────────────┬─────────────────────────────┘
+                                   │ HTTPS via ngrok tunnel
+                                   ▼
+                       ┌─────────────────────────┐
+                       │ Colab Free T4 16GB      │
+                       │  Path 1 vLLM 0.7        │
+                       │  + Llama-3.2-3B/Qwen   │
+                       │  + ngrok tunnel         │
+                       └─────────────────────────┘
+</div>
+
+<hr>
+
+<h2 id="prereq">Prerequisites 一次性設定<span class="pill time">30 min</span></h2>
+
+<h3>1. HuggingFace</h3>
+<ul>
+  <li>註冊帳號 → <a href="https://huggingface.co">huggingface.co</a></li>
+  <li>接受 Llama-3.2 license → <a href="https://huggingface.co/meta-llama/Llama-3.2-3B-Instruct">meta-llama/Llama-3.2-3B-Instruct</a></li>
+  <li>拿 access token → Settings → Access Tokens → <strong>read</strong> 等級即可</li>
+</ul>
+
+<h3>2. ngrok（讓 Mac 能連 Colab）</h3>
+<ul>
+  <li>註冊 → <a href="https://ngrok.com">ngrok.com</a></li>
+  <li>拿 authtoken → Dashboard → Your Authtoken</li>
+</ul>
+
+<h3>3. Modal（Path 1 second-stage 用）</h3>
+<ul>
+  <li>註冊 → <a href="https://modal.com">modal.com</a>（送 $30/月 free credits）</li>
+  <li><code>pip install modal</code> 在 Mac 上</li>
+  <li><code>modal token new</code></li>
+</ul>
+
+<h3>4. Mac 端 Python venv（你已經有）</h3>
+<pre><code class="language-bash">cd ~/Projects/alan/llama-serve
+source .venv/bin/activate</code></pre>
+
+<h3>5. Docker Desktop（Path 3 用）</h3>
+<p>已裝過跳過。沒裝 → <a href="https://docker.com/products/docker-desktop">docker.com/products/docker-desktop</a></p>
+
+<hr>
+
+<h2 id="path1">PATH 1 ─ Colab vLLM + Mac Harness 端到端<span class="pill time">1.5 hr</span><span class="pill cost">$0</span></h2>
+<blockquote>
+  <p><strong>目標：</strong>拿到第一份真實 EvalReport.json，驗證整個 Phase 1 pipeline 通。</p>
+</blockquote>
+
+<div class="phase">
+<h3 id="p1a">Phase 1A · Colab 啟動 vLLM<span class="pill time">30 min</span></h3>
+
+<div class="step-h">Step 1.1 開新 Colab notebook</div>
+<ul>
+  <li><a href="https://colab.research.google.com">colab.research.google.com</a> → 新筆記本</li>
+  <li>命名 <code>llama-serve-vllm-bench</code></li>
+  <li><strong>重要：</strong> Runtime → Change runtime type → <strong>T4 GPU</strong></li>
+  <li>驗證：</li>
+</ul>
+<pre><code class="language-python">!nvidia-smi
+# 應該看到 Tesla T4, 15GB VRAM</code></pre>
+
+<div class="step-h">Step 1.2 安裝</div>
+<pre><code class="language-python">!pip install -q vllm==0.7.0 pyngrok openai</code></pre>
+
+<div class="step-h">Step 1.3 登入 HuggingFace</div>
+<pre><code class="language-python">from huggingface_hub import login
+login()  # 貼上 HF token</code></pre>
+<blockquote>
+  <p><strong>備案：</strong>如果 Llama-3.2 還沒被你 HF 帳號 approve，先用 <code>Qwen/Qwen2.5-3B-Instruct</code>（不需 license approval）。</p>
+</blockquote>
+
+<div class="step-h">Step 1.4 啟動 vLLM server（背景跑）</div>
+<pre><code class="language-python">import subprocess, time
+
+MODEL = "meta-llama/Llama-3.2-3B-Instruct"  # or "Qwen/Qwen2.5-3B-Instruct"
+
+server = subprocess.Popen([
+    "python", "-m", "vllm.entrypoints.openai.api_server",
+    "--model", MODEL,
+    "--port", "8000",
+    "--max-model-len", "4096",
+    "--enable-prefix-caching",
+    "--gpu-memory-utilization", "0.85",
+    "--dtype", "half",
+])
+print(f"Server starting, model={MODEL}")
+time.sleep(180)  # 等 model load ~3 min
+print("Server should be ready")</code></pre>
+
+<div class="step-h">Step 1.5 在 Colab 內測試</div>
+<pre><code class="language-bash">!curl -s http://localhost:8000/v1/models | python -m json.tool</code></pre>
+<pre><code class="language-bash">!curl -s http://localhost:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"meta-llama/Llama-3.2-3B-Instruct","messages":[{"role":"user","content":"Hello"}],"max_tokens":20}' \
+  | python -m json.tool</code></pre>
+
+<div class="step-h">Step 1.6 開 ngrok tunnel</div>
+<pre><code class="language-python">from pyngrok import ngrok, conf
+
+conf.get_default().auth_token = "你的_NGROK_AUTHTOKEN"
+public_url = ngrok.connect(8000)
+print(f"\n✅ PUBLIC URL:\n{public_url}\n")
+# 把這個 URL 抄到 Mac 上</code></pre>
+
+<div class="checkpoint">
+  <strong>Checkpoint 1A</strong>
+  <ul>
+    <li>Colab notebook 留著別關</li>
+    <li>拿到一個 <code>https://xxxx.ngrok-free.app</code> URL</li>
+    <li>從 Mac 用 curl 測：<code>curl https://xxxx.ngrok-free.app/v1/models</code> 有回應 = 通了</li>
+  </ul>
+</div>
+</div>
+
+<div class="phase">
+<h3 id="p1b">Phase 1B · Mac 寫 InferenceClient + driver<span class="pill time">45 min</span></h3>
+
+<div class="step-h">Step 1.7 建立 inference/clients/</div>
+<pre><code class="language-bash">cd ~/Projects/alan/llama-serve
+mkdir -p inference/clients
+touch inference/clients/__init__.py</code></pre>
+
+<div class="step-h">Step 1.8 寫 OpenAI-compat client</div>
+<p>建立 <code>inference/clients/openai_compat.py</code>：</p>
+<pre><code class="language-python">"""Generic OpenAI-compatible inference client. Works for any vLLM / SGLang /
+TGI / Ollama / OpenAI / Anthropic-via-LiteLLM endpoint."""
+
+from __future__ import annotations
+
+import time
+
+import httpx
+
+
+class OpenAICompatClient:
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        timeout_s: float = 60.0,
+        max_tokens: int = 200,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.max_tokens = max_tokens
+        self._client = httpx.AsyncClient(timeout=timeout_s)
+
+    async def generate(self, prompt: str, seed: int) -> tuple[str, float]:
+        t0 = time.perf_counter()
+        resp = await self._client.post(
+            f"{self.base_url}/v1/chat/completions",
+            json={
+                "model": self.model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.0,
+                "max_tokens": self.max_tokens,
+                "seed": seed,
+            },
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        latency_ms = (time.perf_counter() - t0) * 1000
+        return data["choices"][0]["message"]["content"], latency_ms
+
+    async def aclose(self) -> None:
+        await self._client.aclose()</code></pre>
+
+<div class="step-h">Step 1.9 寫 driver script</div>
+<p>建立 <code>scripts/run_eval_against_endpoint.py</code>：</p>
+<pre><code class="language-python">"""Drive the eval harness against any OpenAI-compatible endpoint.
+
+Usage:
+  python scripts/run_eval_against_endpoint.py \
+      --base-url https://xxxx.ngrok-free.app \
+      --model meta-llama/Llama-3.2-3B-Instruct
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from pathlib import Path
+
+from eval.harness import Harness
+from eval.metadata import default_metadata
+from eval.runners.heuristic import ExactMatch, JSONValidCheck, RegexCheck
+from eval.types import EvalCase
+from inference.clients.openai_compat import OpenAICompatClient
+
+ROOT = Path(__file__).resolve().parents[1]
+GOLDEN = ROOT / "eval" / "golden_set"
+REPORTS = ROOT / "reports"
+
+
+def load_cases() -> list[EvalCase]:
+    cases: list[EvalCase] = []
+    for f in sorted(GOLDEN.glob("*.jsonl")):
+        for line in f.read_text().splitlines():
+            cases.append(EvalCase(**json.loads(line)))
+    return cases
+
+
+async def main(base_url: str, model: str, engine_version: str) -> None:
+    cases = load_cases()
+    print(f"Loaded {len(cases)} cases from {GOLDEN}")
+
+    client = OpenAICompatClient(base_url=base_url, model=model)
+    runners = [ExactMatch(), RegexCheck(), JSONValidCheck()]
+    harness = Harness(client=client, runners=runners)
+
+    metadata = default_metadata(
+        engine_version=engine_version,
+        model_version=model,
+        repo_path=str(ROOT),
+    )
+
+    print(f"Running {len(cases)} × 3 seeds = {len(cases) * 3} generations...")
+    report = await harness.run(cases, metadata=metadata)
+
+    REPORTS.mkdir(exist_ok=True)
+    sha = (metadata.git_sha or "untracked")[:8]
+    out = REPORTS / f"{sha}-{model.split('/')[-1]}.json"
+    out.write_text(report.model_dump_json(indent=2))
+
+    print(f"\n📊 Pass rate: {report.aggregate_pass_rate:.2%}")
+    print(f"   95% CI: [{report.aggregate_ci_95[0]:.2%}, {report.aggregate_ci_95[1]:.2%}]")
+    print(f"\nPer-category:")
+    for cat, rate in report.per_category_pass_rate.items():
+        ci = report.per_category_ci_95[cat]
+        print(f"  {cat:12s}  {rate:.2%}  [{ci[0]:.2%}, {ci[1]:.2%}]")
+    print(f"\n💾 Saved: {out}")
+
+    await client.aclose()
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--base-url", required=True)
+    p.add_argument("--model", default="meta-llama/Llama-3.2-3B-Instruct")
+    p.add_argument("--engine-version", default="vllm-0.7.0")
+    args = p.parse_args()
+    asyncio.run(main(args.base_url, args.model, args.engine_version))</code></pre>
+
+<div class="step-h">Step 1.10 跑！</div>
+<pre><code class="language-bash">cd ~/Projects/alan/llama-serve
+.venv/bin/python scripts/run_eval_against_endpoint.py \
+    --base-url https://xxxx.ngrok-free.app \
+    --model meta-llama/Llama-3.2-3B-Instruct</code></pre>
+
+<p>預期：</p>
+<ul>
+  <li>~3-5 分鐘跑完 50 cases × 3 seeds（T4 不是飛快）</li>
+  <li>印出 pass rate + per-category</li>
+  <li>存出 <code>reports/&lt;sha&gt;-Llama-3.2-3B-Instruct.json</code></li>
+</ul>
+
+<div class="checkpoint">
+  <strong>Checkpoint 1B</strong>
+  <ul>
+    <li>第一份真實 EvalReport.json 在 <code>reports/</code> 裡</li>
+    <li>pass rate 可能介於 50-80%（model 不大、golden set 有難度）</li>
+    <li>拍照存證 — interview narrative anchor</li>
+  </ul>
+</div>
+</div>
+
+<div class="phase">
+<h3 id="p1c">Phase 1C · 第一次 insight + commit<span class="pill time">15 min</span></h3>
+
+<div class="step-h">Step 1.11 開 report 看</div>
+<pre><code class="language-bash">.venv/bin/python -c "
+import json
+r = json.load(open('reports/&lt;檔名&gt;.json'))
+for c in r['cases'][:5]:
+    print(c['case_id'], 'pass=', c['passed'], 'response=', c['response'][:80])
+"</code></pre>
+
+<div class="step-h">Step 1.12 寫 ADR-001c verification</div>
+<p>新增 <code>docs/decisions/ADR-001c-w2-bench-result-3b.md</code>（簡短）：</p>
+<pre><code class="language-markdown"># ADR-001c: W2 baseline benchmark — Llama-3.2-3B on Colab T4
+
+- Date: 2026-05-24
+- Status: Recorded
+- Source: reports/&lt;sha&gt;-Llama-3.2-3B-Instruct.json
+
+## Result
+
+| Metric | Value |
+|---|---|
+| Aggregate pass rate | X% [CI low%, high%] |
+| Factual | X% |
+| Instruction | X% |
+| JSON mode | X% |
+| Refusal | X% |
+| Code | X% |
+| Total runs | 150 (50 × 3 seeds) |
+| Total time | ~X min |
+| Hardware | Colab Free T4 16GB |
+| Engine | vLLM 0.7.0, prefix-caching ON, T=0 |
+
+## Observations
+
+- (fill in: which categories struggled, any obvious patterns)
+- (fill in: TTFT estimate from latency_ms in runs)
+
+## Next
+
+- Re-run with Qwen2.5-3B-Instruct for cross-model baseline
+- Run SGLang side-by-side per docs/notes/04 spec (W2 Task 13)</code></pre>
+
+<div class="step-h">Step 1.13 Commit</div>
+<pre><code class="language-bash">git add inference/clients/ scripts/run_eval_against_endpoint.py \
+    docs/decisions/ADR-001c-w2-bench-result-3b.md
+git add reports/  # 如果想存 report 進 repo（建議）
+git commit -m "feat(inference): OpenAI-compat client + first end-to-end eval on Colab T4"</code></pre>
+
+<div class="checkpoint">
+  <strong>Path 1 完成</strong>
+  <ul>
+    <li>可重複使用的 <code>OpenAICompatClient</code></li>
+    <li>可 commit 的 driver script</li>
+    <li>第一份真實 EvalReport</li>
+    <li>ADR-001c 紀錄</li>
+    <li>之後任何時候只要 ngrok URL 給對，就能再跑</li>
+  </ul>
+</div>
+</div>
+
+<hr>
+
+<h2 id="path2">PATH 2 ─ LiteLLM Gateway<span class="pill time">2-3 days</span></h2>
+
+<blockquote>
+  <p><strong>目標：</strong>在 Mac 跑一個 gateway 接 Colab vLLM 上游，加 cache + 真實使用場景。</p>
+  <p><strong>真實 driver：</strong>ragq 後端的 multi-model routing + cache + cost tracking。</p>
+</blockquote>
+
+<div class="phase">
+<h3 id="p2a">Phase 2A · LiteLLM proxy 設定<span class="pill time">1 hr</span></h3>
+
+<div class="step-h">Step 2.1 安裝</div>
+<pre><code class="language-bash">.venv/bin/pip install 'litellm[proxy]>=1.40.0'</code></pre>
+
+<div class="step-h">Step 2.2 寫 config 指到 Colab vLLM</div>
+<p>建立 <code>gateway/litellm_config.yaml</code>：</p>
+<pre><code class="language-yaml">model_list:
+  - model_name: llama-3-3b
+    litellm_params:
+      model: openai/meta-llama/Llama-3.2-3B-Instruct
+      api_base: https://xxxx.ngrok-free.app/v1
+      api_key: dummy  # vLLM 不檢查
+  - model_name: llama-3-3b-fallback
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 2
+  timeout: 30
+  fallbacks:
+    - llama-3-3b: ["llama-3-3b-fallback"]
+
+litellm_settings:
+  cache: true
+  cache_params:
+    type: local
+    ttl: 600
+
+general_settings:
+  master_key: sk-local-dev-only</code></pre>
+
+<div class="step-h">Step 2.3 啟動</div>
+<pre><code class="language-bash">.venv/bin/litellm --config gateway/litellm_config.yaml --port 4000</code></pre>
+
+<div class="step-h">Step 2.4 測</div>
+<pre><code class="language-bash">curl http://localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer sk-local-dev-only" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "llama-3-3b",
+    "messages": [{"role":"user","content":"What is 2+2?"}],
+    "max_tokens": 50
+  }'</code></pre>
+<p>→ 第二次同樣請求應該 cache hit（看 LiteLLM log）</p>
+
+<div class="checkpoint">
+  <strong>Checkpoint 2A</strong>
+  <ul>
+    <li>Gateway 在 port 4000 跑</li>
+    <li>Cache 生效</li>
+    <li>Fallback 設好（如果 ngrok 斷會自動掉 GPT）</li>
+  </ul>
+</div>
+</div>
+
+<div class="phase">
+<h3 id="p2b">Phase 2B · 改 Harness 走 Gateway<span class="pill time">30 min</span></h3>
+
+<div class="step-h">Step 2.5 driver 加參數</div>
+<p>跑：</p>
+<pre><code class="language-bash">.venv/bin/python scripts/run_eval_against_endpoint.py \
+    --base-url http://localhost:4000 \
+    --model llama-3-3b</code></pre>
+<p>→ 一模一樣的 50-prompt eval，但這次經過 gateway，可以驗 cache 效率 / fallback 行為</p>
+
+<div class="checkpoint">
+  <strong>Checkpoint 2B</strong>
+  <ul>
+    <li>Pass rate 跟 Path 1 直接打 vLLM 應該幾乎一樣（不一樣就 debug gateway 沒亂改 prompt）</li>
+    <li>第二次跑同樣 eval 速度應該快很多（cache hit）</li>
+  </ul>
+</div>
+</div>
+
+<div class="phase">
+<h3 id="p2c">Phase 2C · Prefix-aware routing<span class="pill time">1 day</span></h3>
+
+<div class="step-h">Step 2.6 寫 custom router</div>
+<p>建立 <code>gateway/prefix_router.py</code>：</p>
+<pre><code class="language-python">"""Custom LiteLLM router that hashes the prompt prefix to consistently route
+shared-prefix requests to the same upstream replica, improving KV-cache hit rate.
+
+References:
+- vLLM --enable-prefix-caching
+- docs/notes/01-paged-attention.md §"Prefix sharing"
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+
+PREFIX_LEN = 200  # tokens; ~800 chars
+
+
+def select_upstream(prompt: str, replicas: list[str]) -> str:
+    if not replicas:
+        raise ValueError("no replicas")
+    prefix = prompt[:PREFIX_LEN * 4]
+    h = int(hashlib.sha256(prefix.encode()).hexdigest(), 16)
+    return replicas[h % len(replicas)]</code></pre>
+
+<div class="step-h">Step 2.7 接到 LiteLLM 的 custom routing hook</div>
+<p>LiteLLM 1.40+ 支援 pre-call hook。寫 <code>gateway/custom_handler.py</code>：</p>
+<pre><code class="language-python"># https://docs.litellm.ai/docs/proxy/call_hooks
+from litellm.integrations.custom_logger import CustomLogger
+
+
+class PrefixAwareLogger(CustomLogger):
+    async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
+        from gateway.prefix_router import select_upstream
+        prompt = data["messages"][-1]["content"]
+        data["metadata"] = data.get("metadata", {})
+        data["metadata"]["prefix_hash"] = select_upstream(prompt, ["a", "b", "c"])
+        return data
+
+
+proxy_handler = PrefixAwareLogger()</code></pre>
+
+<p>加進 <code>litellm_config.yaml</code>：</p>
+<pre><code class="language-yaml">general_settings:
+  custom_handler: gateway.custom_handler.proxy_handler</code></pre>
+
+<div class="step-h">Step 2.8 寫 ADR-008</div>
+<p><code>docs/decisions/ADR-008-router-policy.md</code>：</p>
+<pre><code class="language-markdown"># ADR-008: Router policy for LlamaServe gateway
+
+## Decision
+- Strategy: prefix-aware hash routing for high-prefix-overlap workloads;
+  simple-shuffle for random short.
+- Fallback: gpt-4o-mini when Colab vLLM unreachable.
+- Cache: local LRU, TTL 10 min, scope per-tenant.
+
+## Why
+- KV-cache hit rate scales with consistent routing (PagedAttention paper §3).
+- Fallback to commercial API prevents ragq users seeing failures during
+  dev disconnects.
+
+## Trade-offs
+- Hash router has cold-replica problem when prefix distribution skewed
+  → benchmark needed.
+- Cache invalidation on prompt edit is "wait for TTL", not push-based —
+  acceptable for our QPS.</code></pre>
+
+<div class="step-h">Step 2.9 寫 ADR-009 cache strategy</div>
+<p>類似格式，記錄 cache key 是什麼、命中率怎麼量、什麼時候停用。</p>
+
+<div class="checkpoint">
+  <strong>Checkpoint 2C</strong>
+  <ul>
+    <li>Prefix router 接好（即使只有 1 個 upstream 也接著）</li>
+    <li>兩個 ADR 落地</li>
+  </ul>
+</div>
+</div>
+
+<div class="phase">
+<h3 id="p2d">Phase 2D · ragq quality gate integration<span class="pill time">1 day (defer 到 ragq Phase 7 ship)</span></h3>
+
+<p>當 ragq 有 Python 套件後：</p>
+
+<div class="step-h">Step 2.10 ragq 當 runtime quality gate</div>
+<p>寫 <code>gateway/quality_gate.py</code>：</p>
+<pre><code class="language-python">"""Post-call hook: run ragq judge on the response. If quality score &lt; threshold,
+return a retry-with-fallback signal."""
+
+from litellm.integrations.custom_logger import CustomLogger
+
+
+class RagqQualityGate(CustomLogger):
+    async def async_post_call_success_hook(self, data, user_api_key_dict, response):
+        # from ragq import score_response  # ragq pypi ship 後
+        # score = score_response(
+        #     prompt=data["messages"][-1]["content"],
+        #     response=response.choices[0].message.content
+        # )
+        # if score &lt; 0.6:
+        #     raise Exception("quality_low_retry")
+        return response</code></pre>
+
+<p>→ 這是 <strong>ragq + LlamaServe 兩專案互相加分</strong>的核心整合點。寫一篇 blog 講這個 = 直接是 Anthropic / Cresta 等公司面試素材。</p>
+
+<div class="checkpoint">
+  <strong>Path 2 完成（不含 ragq 部分）</strong>
+  <ul>
+    <li>Gateway 在跑、cache 生效</li>
+    <li>ADR-008/009 寫好</li>
+    <li>ragq 整合等 ragq Phase 7 ship 再做</li>
+  </ul>
+</div>
+</div>
+
+<hr>
+
+<h2 id="path3">PATH 3 ─ Observability (OTel + ClickHouse + Grafana)<span class="pill time">2-3 days</span></h2>
+
+<blockquote>
+  <p><strong>目標：</strong>把 vLLM + LiteLLM + Harness 的請求全部 trace 進 ClickHouse，Grafana 出 SLO + cost dashboard。</p>
+  <p><strong>真實 driver：</strong>ragq 用戶要看自己的 cost、你要 SLO gate deploy、你的 DE 經驗放大鏡。</p>
+</blockquote>
+
+<div class="phase">
+<h3 id="p3a">Phase 3A · docker-compose stack<span class="pill time">1 hr</span></h3>
+
+<div class="step-h">Step 3.1 建檔</div>
+<p>建 <code>observability/docker-compose.yml</code>：</p>
+<pre><code class="language-yaml">services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.95.0
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    environment:
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: clickhouse
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+
+volumes:
+  clickhouse-data:
+  grafana-data:</code></pre>
+
+<div class="step-h">Step 3.2 寫 otel-collector config</div>
+<p>建 <code>observability/otel-config.yaml</code>：</p>
+<pre><code class="language-yaml">receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+
+exporters:
+  clickhouse:
+    endpoint: tcp://clickhouse:9000
+    database: otel
+    username: default
+    password: clickhouse
+    ttl: 720h
+  debug:
+    verbosity: detailed
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [clickhouse, debug]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [clickhouse]</code></pre>
+
+<div class="step-h">Step 3.3 ClickHouse schema</div>
+<p>建 <code>observability/schema.sql</code>：</p>
+<pre><code class="language-sql">CREATE DATABASE IF NOT EXISTS otel;
+
+CREATE TABLE IF NOT EXISTS otel.llm_requests
+(
+  ts DateTime DEFAULT now(),
+  trace_id String,
+  span_id String,
+  model String,
+  engine String,
+  prompt_tokens UInt32,
+  completion_tokens UInt32,
+  ttft_ms Float64,
+  total_ms Float64,
+  cost_usd Float64,
+  category String,
+  cache_hit UInt8,
+  status String,
+  error_msg String DEFAULT ''
+)
+ENGINE = MergeTree
+ORDER BY (model, ts);</code></pre>
+
+<div class="step-h">Step 3.4 Grafana datasource</div>
+<p>建 <code>observability/grafana-datasources.yaml</code>：</p>
+<pre><code class="language-yaml">apiVersion: 1
+datasources:
+  - name: ClickHouse
+    type: grafana-clickhouse-datasource
+    access: proxy
+    url: http://clickhouse:8123
+    secureJsonData:
+      password: clickhouse
+    jsonData:
+      defaultDatabase: otel
+      username: default</code></pre>
+
+<div class="step-h">Step 3.5 起來</div>
+<pre><code class="language-bash">cd ~/Projects/alan/llama-serve/observability
+docker-compose up -d</code></pre>
+
+<p>驗證：</p>
+<ul>
+  <li><a href="http://localhost:3000">http://localhost:3000</a> → Grafana login (admin / admin)</li>
+  <li><a href="http://localhost:8123/play">http://localhost:8123/play</a> → ClickHouse SQL playground</li>
+</ul>
+
+<div class="checkpoint">
+  <strong>Checkpoint 3A</strong>
+  <ul>
+    <li>三個 service 都跑</li>
+    <li>Grafana 能看到 ClickHouse 為 datasource</li>
+  </ul>
+</div>
+</div>
+
+<div class="phase">
+<h3 id="p3b">Phase 3B · Instrument LiteLLM<span class="pill time">1 hr</span></h3>
+
+<div class="step-h">Step 3.6 LiteLLM OTel 接線</div>
+<p>LiteLLM 內建 OTel。在 <code>litellm_config.yaml</code> 加：</p>
+<pre><code class="language-yaml">litellm_settings:
+  callbacks: ["otel"]
+
+environment_variables:
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:4317
+  OTEL_SERVICE_NAME: litellm-gateway</code></pre>
+<p>重啟 LiteLLM → 跑一個 request → otel-collector log 應該看到 trace。</p>
+
+<div class="step-h">Step 3.7 自定義 metric — cost / category</div>
+<p>在 Path 2 的 <code>custom_handler.py</code> 加 post-call hook，把 <code>model / tokens / cost / category</code> 寫進 OTel span attributes，collector 那邊抓出來進 ClickHouse <code>llm_requests</code> 表。</p>
+
+<div class="checkpoint">
+  <strong>Checkpoint 3B</strong>
+  <ul>
+    <li>在 ClickHouse 跑 <code>SELECT count() FROM otel.llm_requests</code> 看到大於 0</li>
+  </ul>
+</div>
+</div>
+
+<div class="phase">
+<h3 id="p3c">Phase 3C · Grafana dashboard<span class="pill time">1 day</span></h3>
+
+<div class="step-h">Step 3.8 建三個 panel</div>
+<ol>
+  <li><strong>TTFT p50 / p95 / p99 over time</strong>
+<pre><code class="language-sql">SELECT ts,
+  quantile(0.5)(ttft_ms) p50,
+  quantile(0.95)(ttft_ms) p95,
+  quantile(0.99)(ttft_ms) p99
+FROM otel.llm_requests
+WHERE ts > now() - INTERVAL 1 HOUR
+GROUP BY ts ORDER BY ts</code></pre>
+  </li>
+  <li><strong>Cost burn rate</strong>
+<pre><code class="language-sql">SELECT toStartOfHour(ts) hr, sum(cost_usd) cost
+FROM otel.llm_requests
+GROUP BY hr ORDER BY hr</code></pre>
+  </li>
+  <li><strong>Per-category pass rate</strong>（接 EvalReport 進 ClickHouse 表）</li>
+</ol>
+
+<div class="step-h">Step 3.9 寫 SLO 定義</div>
+<p>建 <code>docs/decisions/ADR-013-slo-framework.md</code>：</p>
+<pre><code class="language-markdown"># ADR-013: SLO framework for LlamaServe
+
+## Service Level Objectives
+- TTFT p99 ≤ 500ms (over rolling 7-day window)
+- Cost per request p95 ≤ NT$0.05
+- Availability ≥ 99.5%（excluding planned downtime）
+- Quality regression ≤ 5% absolute drop in eval CI
+
+## Error Budget
+- TTFT p99: 0.5% of requests can violate → if more than 0.5% in 7d,
+  freeze new deploys
+- Cost: hourly burn rate alert if &gt;NT$50/hr
+
+## Why these levels
+- 99.5% (not 99.9%): LLM has irreducible non-determinism + Colab/ngrok
+  flakiness; 99.9% is theatre at this scale
+- TTFT 500ms: based on first-run measurements showing T4 p95 ≈ 400ms</code></pre>
+
+<div class="checkpoint">
+  <strong>Checkpoint 3C</strong>
+  <ul>
+    <li>Grafana 有三個 panel 在動</li>
+    <li>SLO ADR 落地</li>
+  </ul>
+</div>
+</div>
+
+<div class="phase">
+<h3 id="p3d">Phase 3D · 接 Harness 進 OTel<span class="pill time">半天</span></h3>
+
+<div class="step-h">Step 3.10 Harness 推 trace</div>
+<p>改 <code>eval/harness.py</code>：每個 <code>_run_one</code> 開一個 span，attribute 帶 case_id / category / runner_scores。</p>
+<pre><code class="language-python"># 在 harness.py 加：
+from opentelemetry import trace
+tracer = trace.get_tracer("llama-serve.eval")
+
+# 在 _run_one：
+with tracer.start_as_current_span("eval.case") as span:
+    span.set_attribute("case_id", case.id)
+    span.set_attribute("category", case.category)
+    span.set_attribute("seed", seed)
+    response, latency_ms = await self.client.generate(case.prompt, seed)
+    span.set_attribute("latency_ms", latency_ms)
+    span.set_attribute("passed", run.passed)</code></pre>
+<p>→ 你跑 <code>scripts/run_eval_against_endpoint.py</code> 時，每個 case 都進 OTel。</p>
+
+<div class="checkpoint">
+  <strong>Path 3 完成</strong>
+  <ul>
+    <li>三個 panel 動起來</li>
+    <li>SLO ADR 寫好</li>
+    <li>Eval run 全部進 trace</li>
+    <li><strong>interview narrative</strong>：「我有 production-grade observability，跑一次 eval 就在 ClickHouse 看得到 per-category p99、cost / 1k tokens、quality regression」</li>
+  </ul>
+</div>
+</div>
+
+<hr>
+
+<h2 id="outcome">全部走完的成果</h2>
+
+<table>
+<thead><tr><th>證據</th><th>在哪</th></tr></thead>
+<tbody>
+<tr><td>真實 vLLM 跑出的 EvalReport.json</td><td><code>reports/*.json</code></td></tr>
+<tr><td>OpenAI-compat client（可重用）</td><td><code>inference/clients/openai_compat.py</code></td></tr>
+<tr><td>LiteLLM gateway config + prefix router + cache</td><td><code>gateway/</code></td></tr>
+<tr><td>ADR-008（router）+ ADR-009（cache）+ ADR-013（SLO）</td><td><code>docs/decisions/</code></td></tr>
+<tr><td>ClickHouse trace data</td><td>docker-compose volume</td></tr>
+<tr><td>Grafana dashboard JSON export</td><td><code>observability/dashboards/</code></td></tr>
+<tr><td>Per-category SLO 定義</td><td>ADR-013</td></tr>
+<tr><td>Eval 進 OTel span，端到端可追</td><td>code</td></tr>
+</tbody>
+</table>
+
+<blockquote>
+  <p><strong>Interview narrative 端到端打通：</strong></p>
+  <p>「我 self-host Llama-3.2-3B 在 Colab T4，前端 LiteLLM gateway 加 prefix-aware router + cache，全部 instrument 進 OTel + ClickHouse + Grafana，SLO 是 p99 TTFT &lt; 500ms + 退步 ≥ 5% 自動 block deploy。所有設定都有 ADR 紀錄 trade-off。」</p>
+</blockquote>
+
+<hr>
+
+<h2 id="faq">常見問題</h2>
+
+<p><strong>Q: Colab T4 session 斷了怎麼辦？</strong><br>
+A: 重開 notebook → 重跑 Step 1.4-1.6 → ngrok URL 變 → 在 LiteLLM config 改新 URL → 重啟 gateway。約 5 分鐘。</p>
+
+<p><strong>Q: ngrok 免費版 URL 每次重啟都變，怎麼辦？</strong><br>
+A: 對 dev 還好，每次改 config。若想永久 URL → ngrok paid（US$8/月）或 Cloudflare Tunnel（免費永久）。</p>
+
+<p><strong>Q: Llama-3.2 HF approval 還沒下來？</strong><br>
+A: 用 <code>Qwen/Qwen2.5-3B-Instruct</code> 替代（無需 license approval、品質相近）。所有步驟一樣。</p>
+
+<p><strong>Q: Mac 16GB RAM 跑 docker stack 會不會卡？</strong><br>
+A: ClickHouse + Grafana + otel-collector 約吃 1-2GB。沒問題。</p>
+
+<p><strong>Q: vLLM 啟動就 OOM？</strong><br>
+A: 降 <code>--gpu-memory-utilization 0.7</code>、加 <code>--max-model-len 2048</code>、或換 1B 模型。</p>
+
+<p><strong>Q: 每天都要重設 Colab 一次嗎？</strong><br>
+A: 對。Colab Free 是「玩」不是「永久 serving」。要 24/7 → 改 Modal serverless（見 Prerequisites）。</p>
+
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-sql.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-markdown.min.js"></script>
+</body>
+</html>
