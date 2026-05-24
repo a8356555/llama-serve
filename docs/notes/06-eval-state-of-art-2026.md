@@ -70,6 +70,8 @@
 
 ### 3.2 LLM-as-judge methodology
 
+> **Status:** Mitigations from this section are codified in [ADR-003b](../decisions/ADR-003b-judge-bias-mitigation.md) (2026-05-24) — 5 build-time rules (cross-family generation / length-matched pairs / non-same-family judge / CoT prompt / tiered jury) extending ADR-003. Operational guidelines at `eval/calibration/README.md`.
+
 **Where the field is**
 
 - Single frontier judges still viable on low-stakes well-rubricked tasks (~80% human agreement on MT-Bench, [Zheng et al. 2023](https://arxiv.org/abs/2306.05685)).

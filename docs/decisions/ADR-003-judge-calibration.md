@@ -5,6 +5,7 @@
 - **Anchor spec:** A+ spec §5 W3-4, §6 Differentiator #1
 - **Source notes:** `docs/notes/03-eval-harness-design.md`
 - **Depends on:** ADR-002 (judge is selectively applied)
+- **Extended by:** [ADR-003b](./ADR-003b-judge-bias-mitigation.md) (2026-05-24) — adds bias-mitigation discipline (cross-family calibration / length-matched pairs / CoT judge prompt / jury for borderline categories) per audit `docs/notes/06-eval-state-of-art-2026.md` §3.2.
 
 ## Context
 
