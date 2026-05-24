@@ -1,0 +1,51 @@
+# LiteLLM proxy config — points upstream to self-hosted vLLM + falls back to commercial APIs.
+#
+# Start:
+#   .venv/bin/litellm --config gateway/litellm_config.yaml --port 4000
+#
+# See ADR-008 (router) + ADR-009 (cache) when written.
+
+model_list:
+  # Primary: self-hosted vLLM (via Colab ngrok). UPDATE base URL after each Colab restart.
+  - model_name: llama-3-3b
+    litellm_params:
+      model: openai/meta-llama/Llama-3.2-3B-Instruct
+      api_base: https://REPLACE_WITH_NGROK_URL.ngrok-free.app/v1
+      api_key: dummy
+
+  # Fallback 1: Gemini (free tier exists; non-same-family judge per ADR-003b)
+  - model_name: llama-3-3b-fallback-gemini
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+
+  # Fallback 2: OpenAI (paid, ultimate fallback)
+  - model_name: llama-3-3b-fallback-openai
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 2
+  timeout: 30
+  fallbacks:
+    - llama-3-3b: ["llama-3-3b-fallback-gemini", "llama-3-3b-fallback-openai"]
+
+litellm_settings:
+  # Cache config — local LRU for dev; swap to Redis in production.
+  cache: true
+  cache_params:
+    type: local
+    ttl: 600
+  # OTel emitted to docker-compose stack at observability/.
+  callbacks: ["otel"]
+
+environment_variables:
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:4317
+  OTEL_SERVICE_NAME: litellm-gateway
+
+general_settings:
+  master_key: sk-local-dev-only
+  # Custom hook for prefix-aware routing metadata (see gateway/custom_handler.py).
+  custom_handler: gateway.custom_handler.proxy_handler

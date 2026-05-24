@@ -1,15 +1,27 @@
 """W2 Task 13 — SGLang vs vLLM head-to-head benchmark.
 
 Implements the spec in docs/notes/04-w2-sglang-benchmark-spec.md.
-Run as: `python -m inference.bench.sglang_vs_vllm --engine {vllm,sglang} --workload {a,b,c} --seed 0`
 
-W2 deliverable: implementation comes during W2 work; this file declares the contract.
+Three workloads:
+    A. random_short      — random 50-200 tok prompts, no shared structure.
+    B. shared_prefix     — fixed 400-tok system + 100-tok retrieval + 50-tok query suffix.
+    C. multi_turn        — 50 convos x 4 turns, shared 200-tok system prompt growing per turn.
+
+Metrics emitted: TTFT median/p95/p99 + bootstrap CI, ITL median, output tokens,
+total wall-clock, request throughput, success rate. Per-engine, per-workload.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
+import random
+import statistics
+import time
 from dataclasses import dataclass
-from typing import Literal
+from typing import Callable, Literal
+
+import httpx
 
 WorkloadName = Literal["a_random_short", "b_shared_prefix", "c_multi_turn"]
 EngineName = Literal["vllm", "sglang"]
@@ -27,7 +39,7 @@ class BenchRequest:
 class BenchResult:
     request_id: str
     ttft_ms: float
-    itl_ms: float
+    itl_median_ms: float
     output_tokens: int
     total_latency_ms: float
     error: str | None
@@ -44,14 +56,166 @@ class WorkloadConfig:
     max_context: int = 4096
 
 
-def build_workload(cfg: WorkloadConfig) -> list[BenchRequest]:
-    """Generate requests for a workload. Pinned by seed — reproducible across engines.
+# ----------------------------------------------------------------------------
+# Workload generation
+# ----------------------------------------------------------------------------
 
-    Workload A: random short prompts from a fixed pool.
-    Workload B: shared 400-tok system + 100-tok retrieval prefix + 50-tok suffix.
-    Workload C: 50 conversations × 4 turns with shared 200-tok system prompt.
-    """
-    raise NotImplementedError("W2 deliverable")
+# Token-to-char approximation; safe upper bound for English.
+def _tokens_to_chars(n_tokens: int) -> int:
+    return n_tokens * 4
+
+
+_NOUNS = ["cat", "system", "model", "request", "engine", "cache", "GPU",
+          "memory", "token", "prefix", "scheduler", "kernel", "batch"]
+_VERBS = ["analyzes", "processes", "stores", "evicts", "loads", "schedules",
+          "computes", "fetches", "preempts", "swaps"]
+
+
+def _random_textual_prompt(rng: random.Random, target_tokens: int) -> str:
+    target_chars = _tokens_to_chars(target_tokens)
+    parts: list[str] = []
+    while sum(len(p) + 1 for p in parts) < target_chars:
+        parts.append(
+            f"The {rng.choice(_NOUNS)} {rng.choice(_VERBS)} the {rng.choice(_NOUNS)}."
+        )
+    text = " ".join(parts)
+    return text[:target_chars] + " Please summarize in one sentence."
+
+
+def _deterministic_filler(seed_text: str, target_tokens: int) -> str:
+    """Expand a seed string deterministically to roughly `target_tokens`."""
+    rng = random.Random(seed_text)
+    return _random_textual_prompt(rng, target_tokens)
+
+
+_SHARED_SYSTEM_B = (
+    "You are a helpful assistant that answers questions about LLM serving. "
+    + _deterministic_filler("system_b", 380)
+)
+_SHARED_RAG_DOC_B = "Retrieved document: " + _deterministic_filler("rag_doc_b", 95)
+_SHARED_SYSTEM_C = (
+    "You are a helpful assistant. " + _deterministic_filler("system_c", 195)
+)
+
+
+def build_workload(cfg: WorkloadConfig) -> list[BenchRequest]:
+    """Generate `cfg.n_requests` requests for the given workload."""
+    rng = random.Random(cfg.seed)
+    requests: list[BenchRequest] = []
+
+    if cfg.name == "a_random_short":
+        for i in range(cfg.n_requests):
+            prompt_tokens = rng.randint(50, 200)
+            prompt = _random_textual_prompt(rng, prompt_tokens)
+            requests.append(BenchRequest(
+                id=f"a-{i:04d}",
+                prompt=prompt,
+                max_tokens=cfg.output_tokens,
+                metadata={"workload": "a", "approx_prompt_tokens": prompt_tokens},
+            ))
+
+    elif cfg.name == "b_shared_prefix":
+        for i in range(cfg.n_requests):
+            suffix = _random_textual_prompt(rng, 50)
+            prompt = f"{_SHARED_SYSTEM_B}\n\n{_SHARED_RAG_DOC_B}\n\nQuestion: {suffix}"
+            requests.append(BenchRequest(
+                id=f"b-{i:04d}",
+                prompt=prompt,
+                max_tokens=cfg.output_tokens,
+                metadata={"workload": "b", "approx_shared_tokens": 500},
+            ))
+
+    elif cfg.name == "c_multi_turn":
+        n_convos = max(1, cfg.n_requests // 4)
+        for conv in range(n_convos):
+            history = _SHARED_SYSTEM_C
+            for turn in range(4):
+                user_msg = _random_textual_prompt(rng, 100)
+                prompt = f"{history}\n\nUser: {user_msg}\nAssistant:"
+                requests.append(BenchRequest(
+                    id=f"c-{conv:03d}-t{turn}",
+                    prompt=prompt,
+                    max_tokens=cfg.output_tokens,
+                    metadata={"workload": "c", "conv": conv, "turn": turn},
+                ))
+                # Simulated assistant response appended to history for next turn.
+                history = prompt + " [previous assistant reply ~100 tokens]"
+    else:
+        raise ValueError(f"Unknown workload: {cfg.name}")
+
+    return requests[:cfg.n_requests]
+
+
+# ----------------------------------------------------------------------------
+# Streaming request runner
+# ----------------------------------------------------------------------------
+
+
+async def _one_streaming_request(
+    client: httpx.AsyncClient,
+    base_url: str,
+    req: BenchRequest,
+    model: str,
+) -> BenchResult:
+    """One streamed chat completion; measure TTFT, per-token ITL, total latency."""
+    t_start = time.perf_counter()
+    ttft_ms: float | None = None
+    last_token_t: float | None = None
+    itl_deltas_ms: list[float] = []
+    output_tokens = 0
+
+    try:
+        async with client.stream(
+            "POST",
+            f"{base_url}/chat/completions",
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": req.prompt}],
+                "max_tokens": req.max_tokens,
+                "temperature": 0.0,
+                "stream": True,
+            },
+        ) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line or not line.startswith("data: "):
+                    continue
+                payload = line[6:].strip()
+                if payload == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+                delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                content = delta.get("content")
+                if content:
+                    now = time.perf_counter()
+                    if ttft_ms is None:
+                        ttft_ms = (now - t_start) * 1000
+                    elif last_token_t is not None:
+                        itl_deltas_ms.append((now - last_token_t) * 1000)
+                    last_token_t = now
+                    output_tokens += 1
+        total_ms = (time.perf_counter() - t_start) * 1000
+        return BenchResult(
+            request_id=req.id,
+            ttft_ms=ttft_ms if ttft_ms is not None else float("nan"),
+            itl_median_ms=statistics.median(itl_deltas_ms) if itl_deltas_ms else float("nan"),
+            output_tokens=output_tokens,
+            total_latency_ms=total_ms,
+            error=None,
+        )
+    except Exception as e:
+        total_ms = (time.perf_counter() - t_start) * 1000
+        return BenchResult(
+            request_id=req.id,
+            ttft_ms=float("nan"),
+            itl_median_ms=float("nan"),
+            output_tokens=0,
+            total_latency_ms=total_ms,
+            error=type(e).__name__ + ": " + str(e),
+        )
 
 
 async def run_workload(
@@ -59,22 +223,128 @@ async def run_workload(
     base_url: str,
     cfg: WorkloadConfig,
     requests: list[BenchRequest],
-) -> list[BenchResult]:
-    """Drive `requests` against `base_url` (OpenAI-compat) at `cfg.concurrency`.
+    model: str,
+    api_key: str = "dummy",
+) -> tuple[list[BenchResult], float]:
+    """Drive `requests` against `base_url` at `cfg.concurrency`.
 
-    No engine-specific knobs here — both engines must be launched with equivalent
-    flags per benchmark spec table. This function only measures.
+    Returns (results, total_wall_clock_seconds). Wall-clock measured from start
+    of first measured request to completion of last (warmup excluded).
     """
-    raise NotImplementedError("W2 deliverable")
+    sem = asyncio.Semaphore(cfg.concurrency)
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(connect=10, read=300, write=10, pool=10),
+        headers=headers,
+    ) as client:
+        # Warmup (untimed)
+        if cfg.warmup_requests > 0 and len(requests) > cfg.warmup_requests:
+            warmup = requests[: cfg.warmup_requests]
+            print(f"[{engine}] Warming up with {len(warmup)} requests...")
+            await asyncio.gather(
+                *(_one_streaming_request(client, base_url, r, model) for r in warmup),
+                return_exceptions=False,
+            )
+            measured = requests[cfg.warmup_requests:]
+        else:
+            measured = requests
+
+        print(f"[{engine}] Measuring {len(measured)} requests at concurrency={cfg.concurrency}...")
+
+        async def _go(req: BenchRequest) -> BenchResult:
+            async with sem:
+                return await _one_streaming_request(client, base_url, req, model)
+
+        t0 = time.perf_counter()
+        results = await asyncio.gather(*(_go(r) for r in measured))
+        wall_clock_s = time.perf_counter() - t0
+
+    return results, wall_clock_s
+
+
+# ----------------------------------------------------------------------------
+# Aggregation
+# ----------------------------------------------------------------------------
+
+
+def _percentile(values: list[float], p: float) -> float:
+    if not values:
+        return float("nan")
+    s = sorted(values)
+    k = int(round((p / 100) * (len(s) - 1)))
+    return s[max(0, min(k, len(s) - 1))]
+
+
+def _bootstrap_ci(
+    values: list[float],
+    stat: Callable[[list[float]], float],
+    n_resamples: int = 1000,
+    ci: float = 0.95,
+    seed: int = 42,
+) -> tuple[float, float]:
+    if not values:
+        return float("nan"), float("nan")
+    rng = random.Random(seed)
+    n = len(values)
+    stats: list[float] = []
+    for _ in range(n_resamples):
+        sample = [values[rng.randrange(n)] for _ in range(n)]
+        stats.append(stat(sample))
+    stats.sort()
+    alpha = (1 - ci) / 2
+    lo_idx = int(alpha * n_resamples)
+    hi_idx = int((1 - alpha) * n_resamples) - 1
+    hi_idx = max(hi_idx, lo_idx)
+    return stats[lo_idx], stats[hi_idx]
 
 
 def aggregate(
     results: list[BenchResult],
-    reseeds: list[list[BenchResult]],
+    wall_clock_s: float,
+    reseeds: list[list[BenchResult]] | None = None,
 ) -> dict:
-    """Return {ttft_median, ttft_p95, ttft_p99, itl_median, throughput_tok_s,
-    request_throughput_rps, ttft_p95_ci95_low, ttft_p95_ci95_high, ...}.
+    """Aggregate per-request results into a single dict of metrics.
 
-    Bootstrap CI: 1000 resamples on per-request latencies pooled across reseeds.
+    Pools `results` + every list in `reseeds` for the latency / throughput stats.
+    Wall-clock is taken from the primary `wall_clock_s`; throughput uses the
+    pooled output-token sum / wall_clock_s.
     """
-    raise NotImplementedError("W2 deliverable")
+    all_runs = [results] + (reseeds or [])
+    flat = [r for run in all_runs for r in run]
+    success = [
+        r for r in flat
+        if r.error is None and r.ttft_ms == r.ttft_ms  # not NaN
+    ]
+    n_errors = len(flat) - len(success)
+
+    ttfts = [r.ttft_ms for r in success]
+    itls = [r.itl_median_ms for r in success if r.itl_median_ms == r.itl_median_ms]
+    output_toks = [r.output_tokens for r in success]
+    total_output_tokens = sum(output_toks)
+
+    request_throughput = (len(success) / wall_clock_s) if wall_clock_s > 0 else 0.0
+    token_throughput = (total_output_tokens / wall_clock_s) if wall_clock_s > 0 else 0.0
+
+    return {
+        "n_total": len(flat),
+        "n_success": len(success),
+        "n_errors": n_errors,
+        "success_rate": (len(success) / len(flat)) if flat else 0.0,
+        "wall_clock_s": wall_clock_s,
+        "ttft_ms": {
+            "median": _percentile(ttfts, 50),
+            "p95": _percentile(ttfts, 95),
+            "p99": _percentile(ttfts, 99),
+            "p95_ci_95": _bootstrap_ci(ttfts, lambda s: _percentile(s, 95)),
+        },
+        "itl_median_ms": _percentile(itls, 50) if itls else float("nan"),
+        "output_tokens": {
+            "mean": statistics.mean(output_toks) if output_toks else 0.0,
+            "total": total_output_tokens,
+        },
+        "throughput": {
+            "requests_per_s": request_throughput,
+            "tokens_per_s": token_throughput,
+        },
+    }
