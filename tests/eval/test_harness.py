@@ -50,6 +50,30 @@ async def test_harness_all_cases_pass_all_seeds():
     assert len(report.cases) == 6
     assert len(client.calls) == 6
     assert all(r.passed for r in report.cases)
+    # Audit §A2: case_passes populated for downstream paired tests
+    assert report.case_passes == {"f1": True, "c1": True}
+    # Audit §A3: metadata captured
+    assert report.metadata is not None
+    assert "T" in report.metadata.timestamp
+
+
+@pytest.mark.asyncio
+async def test_harness_accepts_explicit_metadata():
+    from eval.types import RunMetadata
+
+    cases = [_case("f1", "factual", "16")]
+    responses = {(cases[0].prompt, s): "16" for s in (0, 1, 2)}
+    harness = Harness(client=FakeClient(responses), runners=[ExactMatch()])
+
+    explicit = RunMetadata(
+        timestamp="2026-05-24T00:00:00+00:00",
+        engine_version="vllm-0.7.0",
+        model_version="Llama-3.2-3B",
+        git_sha="0" * 40,
+    )
+    report = await harness.run(cases, metadata=explicit)
+
+    assert report.metadata == explicit
 
 
 @pytest.mark.asyncio

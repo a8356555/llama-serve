@@ -14,8 +14,9 @@ import math
 from collections import defaultdict
 from typing import Protocol, get_args
 
+from .metadata import default_metadata
 from .stats.ci import aggregate_pass_rate
-from .types import Category, EvalCase, EvalReport, EvalRun, RunnerScore
+from .types import Category, EvalCase, EvalReport, EvalRun, RunMetadata, RunnerScore
 
 
 class Runner(Protocol):
@@ -51,7 +52,11 @@ class Harness:
         self.bootstrap_resamples = bootstrap_resamples
         self.bootstrap_seed = bootstrap_seed
 
-    async def run(self, cases: list[EvalCase]) -> EvalReport:
+    async def run(
+        self,
+        cases: list[EvalCase],
+        metadata: RunMetadata | None = None,
+    ) -> EvalReport:
         tasks = [self._run_one(case, seed) for case in cases for seed in self.seeds]
         eval_runs: list[EvalRun] = await asyncio.gather(*tasks)
 
@@ -84,6 +89,7 @@ class Harness:
 
         return EvalReport(
             cases=eval_runs,
+            case_passes=case_passes,
             n_cases=len(cases),
             n_runs_per_case=self.n_runs_per_case,
             aggregate_pass_rate=agg_rate,
@@ -91,6 +97,7 @@ class Harness:
             per_category_pass_rate=per_cat_rate,
             per_category_ci_95=per_cat_ci,
             judge_cost_usd=0.0,
+            metadata=metadata if metadata is not None else default_metadata(),
         )
 
     async def _run_one(self, case: EvalCase, seed: int) -> EvalRun:
