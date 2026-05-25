@@ -2,6 +2,8 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.95.0
     command: ["--config=/etc/otel-collector-config.yaml"]
+    environment:
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-changeme-local-dev}
     volumes:
       - ./otel-config.yaml:/etc/otel-collector-config.yaml:ro
     ports:
@@ -18,8 +20,12 @@ services:
       - "9000:9000"   # native
     environment:
       CLICKHOUSE_USER: default
-      CLICKHOUSE_PASSWORD: clickhouse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-changeme-local-dev}
       CLICKHOUSE_DB: otel
+    deploy:
+      resources:
+        limits:
+          memory: 4G
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
@@ -34,8 +40,9 @@ services:
     ports:
       - "3000:3000"
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-changeme-local-dev}
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro

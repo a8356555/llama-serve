@@ -39,7 +39,10 @@ class BenchRequest:
 class BenchResult:
     request_id: str
     ttft_ms: float
-    itl_median_ms: float
+    # Per-token deltas in ms (token_i.t - token_{i-1}.t). Pooled across all
+    # successful requests in aggregate() to compute population-level
+    # ITL p50/p95/p99 — *not* a median-of-medians, which is statistically wrong.
+    token_deltas_ms: tuple[float, ...]
     output_tokens: int
     total_latency_ms: float
     error: str | None
@@ -138,8 +141,10 @@ def build_workload(cfg: WorkloadConfig) -> list[BenchRequest]:
                     max_tokens=cfg.output_tokens,
                     metadata={"workload": "c", "conv": conv, "turn": turn},
                 ))
-                # Simulated assistant response appended to history for next turn.
-                history = prompt + " [previous assistant reply ~100 tokens]"
+                # Generate a real ~100-token assistant reply so multi-turn KV
+                # cache actually grows per turn (not a literal placeholder).
+                fake_reply = _random_textual_prompt(rng, 100)
+                history = f"{prompt} {fake_reply}"
     else:
         raise ValueError(f"Unknown workload: {cfg.name}")
 
@@ -201,20 +206,23 @@ async def _one_streaming_request(
         return BenchResult(
             request_id=req.id,
             ttft_ms=ttft_ms if ttft_ms is not None else float("nan"),
-            itl_median_ms=statistics.median(itl_deltas_ms) if itl_deltas_ms else float("nan"),
+            token_deltas_ms=tuple(itl_deltas_ms),
             output_tokens=output_tokens,
             total_latency_ms=total_ms,
             error=None,
         )
     except Exception as e:
         total_ms = (time.perf_counter() - t_start) * 1000
+        # Sanitise error message: strip URLs so query-string secrets don't land in artifacts.
+        msg = f"{type(e).__name__}: {str(e)[:200]}"
+        msg = msg.replace(base_url, "<redacted-base-url>")
         return BenchResult(
             request_id=req.id,
             ttft_ms=float("nan"),
-            itl_median_ms=float("nan"),
+            token_deltas_ms=(),
             output_tokens=0,
             total_latency_ms=total_ms,
-            error=type(e).__name__ + ": " + str(e),
+            error=msg,
         )
 
 
@@ -237,16 +245,24 @@ async def run_workload(
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(connect=10, read=300, write=10, pool=10),
         headers=headers,
+        transport=httpx.AsyncHTTPTransport(retries=2),  # connection-level retries
     ) as client:
-        # Warmup (untimed)
-        if cfg.warmup_requests > 0 and len(requests) > cfg.warmup_requests:
-            warmup = requests[: cfg.warmup_requests]
+        # Warmup is silently degraded only when too few requests to meaningfully split.
+        # Cap warmup at n//4 to avoid swallowing the entire dataset.
+        effective_warmup = min(cfg.warmup_requests, max(0, len(requests) // 4))
+        if cfg.warmup_requests > 0 and effective_warmup < cfg.warmup_requests:
+            print(
+                f"[{engine}] WARNING: requested warmup={cfg.warmup_requests} "
+                f"reduced to {effective_warmup} (n_requests={len(requests)} too small)"
+            )
+        if effective_warmup > 0:
+            warmup = requests[: effective_warmup]
             print(f"[{engine}] Warming up with {len(warmup)} requests...")
             await asyncio.gather(
                 *(_one_streaming_request(client, base_url, r, model) for r in warmup),
                 return_exceptions=False,
             )
-            measured = requests[cfg.warmup_requests:]
+            measured = requests[effective_warmup:]
         else:
             measured = requests
 
@@ -319,7 +335,11 @@ def aggregate(
     n_errors = len(flat) - len(success)
 
     ttfts = [r.ttft_ms for r in success]
-    itls = [r.itl_median_ms for r in success if r.itl_median_ms == r.itl_median_ms]
+    # Pool ALL per-token deltas across successful requests so ITL percentiles
+    # reflect the population, not a median-of-medians (audit C1 fix).
+    pooled_token_deltas: list[float] = []
+    for r in success:
+        pooled_token_deltas.extend(r.token_deltas_ms)
     output_toks = [r.output_tokens for r in success]
     total_output_tokens = sum(output_toks)
 
@@ -338,7 +358,12 @@ def aggregate(
             "p99": _percentile(ttfts, 99),
             "p95_ci_95": _bootstrap_ci(ttfts, lambda s: _percentile(s, 95)),
         },
-        "itl_median_ms": _percentile(itls, 50) if itls else float("nan"),
+        "itl_ms": {
+            "median": _percentile(pooled_token_deltas, 50),
+            "p95": _percentile(pooled_token_deltas, 95),
+            "p99": _percentile(pooled_token_deltas, 99),
+            "n_token_deltas": len(pooled_token_deltas),
+        },
         "output_tokens": {
             "mean": statistics.mean(output_toks) if output_toks else 0.0,
             "total": total_output_tokens,

@@ -89,12 +89,30 @@ async def main(args: argparse.Namespace) -> None:
     summary["concurrency"] = args.concurrency
     summary["n_reseeds"] = len(args.reseeds)
 
-    out = json.dumps(summary, indent=2)
+    # Convert any NaN to null so the output is strict-RFC-8259 JSON.
+    out = _nan_safe_dumps(summary)
     if args.output:
+        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         Path(args.output).write_text(out)
         print(f"Saved: {args.output}")
     else:
         print(out)
+
+
+def _nan_safe_dumps(obj) -> str:
+    """`json.dumps` with NaN -> null instead of the invalid `NaN` literal."""
+    import math
+
+    def _clean(x):
+        if isinstance(x, float) and math.isnan(x):
+            return None
+        if isinstance(x, dict):
+            return {k: _clean(v) for k, v in x.items()}
+        if isinstance(x, (list, tuple)):
+            return [_clean(v) for v in x]
+        return x
+
+    return json.dumps(_clean(obj), indent=2, allow_nan=False)
 
 
 if __name__ == "__main__":

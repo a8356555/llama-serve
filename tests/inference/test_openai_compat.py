@@ -136,3 +136,67 @@ async def test_generate_omits_seed_for_gemini():
         assert "seed" not in captured["body"]
     finally:
         await c.aclose()
+
+
+@pytest.mark.asyncio
+async def test_generate_defensive_on_null_content():
+    """Gemini's OpenAI-compat surface may return content=None for safety blocks."""
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": None}, "index": 0}]},
+        )
+
+    c = OpenAICompatClient(
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        model="gemini-2.5-flash",
+        api_key="dummy",
+    )
+    await c._client.aclose()
+    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        content, _ = await c.generate("hi", seed=0)
+        assert content == ""
+    finally:
+        await c.aclose()
+
+
+@pytest.mark.asyncio
+async def test_generate_defensive_on_missing_message():
+    """Empty choices / missing message must not crash the client."""
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{}]})
+
+    c = OpenAICompatClient(base_url="http://localhost:8000/v1", model="llama")
+    await c._client.aclose()
+    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        content, _ = await c.generate("hi", seed=0)
+        assert content == ""
+    finally:
+        await c.aclose()
+
+
+@pytest.mark.asyncio
+async def test_client_supports_async_context_manager():
+    async with OpenAICompatClient(base_url="http://localhost:8000/v1", model="llama") as c:
+        assert c.model == "llama"
+
+
+def test_hostname_substring_collision_does_not_disable_seed():
+    """A misconfigured proxy with 'generativelanguage.googleapis.com' in its path
+    must NOT incorrectly disable seed support — hostname matching only."""
+    c = OpenAICompatClient(
+        base_url="http://my-proxy.example.com/proxy/generativelanguage.googleapis.com/v1",
+        model="llama",
+    )
+    assert c._supports_seed is True
+
+
+def test_hostname_match_handles_subdomain():
+    """Subdomains of openai.com should still trigger env-key lookup."""
+    import pytest as _pytest
+    with _pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
+        OpenAICompatClient(base_url="https://eu.api.openai.com/v1", model="gpt-4o")

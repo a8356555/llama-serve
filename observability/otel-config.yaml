@@ -16,7 +16,7 @@ exporters:
     endpoint: tcp://clickhouse:9000?dial_timeout=5s
     database: otel
     username: default
-    password: clickhouse
+    password: ${env:CLICKHOUSE_PASSWORD}
     ttl: 720h
     timeout: 10s
     sending_queue:

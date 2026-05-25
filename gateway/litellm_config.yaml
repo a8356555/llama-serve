@@ -46,6 +46,7 @@ environment_variables:
   OTEL_SERVICE_NAME: litellm-gateway
 
 general_settings:
-  master_key: sk-local-dev-only
+  # Set LITELLM_MASTER_KEY in your env (or `.env` file). Don't commit secrets.
+  master_key: os.environ/LITELLM_MASTER_KEY
   # Custom hook for prefix-aware routing metadata (see gateway/custom_handler.py).
   custom_handler: gateway.custom_handler.proxy_handler

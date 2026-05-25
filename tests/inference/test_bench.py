@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import math
 
+import httpx
 import pytest
 
 from inference.bench.sglang_vs_vllm import (
     BenchResult,
     WorkloadConfig,
     _bootstrap_ci,
+    _one_streaming_request,
     _percentile,
     aggregate,
     build_workload,
@@ -45,7 +48,7 @@ def test_build_workload_b_shared_prefix_actually_shared():
     cfg = WorkloadConfig(name="b_shared_prefix", n_requests=20, concurrency=4, seed=1)
     reqs = build_workload(cfg)
     assert len(reqs) == 20
-    common_prefix_len = 800  # ~200 tokens of shared system + rag doc
+    common_prefix_len = 800
     first_prefix = reqs[0].prompt[:common_prefix_len]
     for r in reqs[1:]:
         assert r.prompt[:common_prefix_len] == first_prefix, "B-workload prefix not shared"
@@ -55,12 +58,21 @@ def test_build_workload_c_multi_turn_structure():
     cfg = WorkloadConfig(name="c_multi_turn", n_requests=20, concurrency=4, seed=1)
     reqs = build_workload(cfg)
     assert len(reqs) == 20
-    # 5 convos x 4 turns
     by_conv: dict[int, list] = {}
     for r in reqs:
         by_conv.setdefault(r.metadata["conv"], []).append(r.metadata["turn"])
     for conv, turns in by_conv.items():
         assert turns == [0, 1, 2, 3], f"conv {conv} has wrong turn order {turns}"
+
+
+def test_build_workload_c_history_actually_grows():
+    """Workload C should produce monotonically-longer prompts within a conversation."""
+    cfg = WorkloadConfig(name="c_multi_turn", n_requests=4, concurrency=1, seed=1)
+    reqs = build_workload(cfg)
+    lens = [len(r.prompt) for r in reqs]
+    # Each subsequent turn carries the previous history + new user message, so length grows.
+    for i in range(1, len(lens)):
+        assert lens[i] > lens[i - 1], f"turn {i} not longer than {i-1}: {lens}"
 
 
 def test_build_workload_unknown_raises():
@@ -88,7 +100,7 @@ def test_bootstrap_ci_deterministic_with_seed():
 
 
 def test_bootstrap_ci_brackets_mean():
-    vals = [3.0] * 50  # zero variance → CI collapses to point
+    vals = [3.0] * 50
     lo, hi = _bootstrap_ci(vals, lambda s: sum(s) / len(s))
     assert lo == 3.0 and hi == 3.0
 
@@ -96,12 +108,17 @@ def test_bootstrap_ci_brackets_mean():
 # ---------------- aggregate ----------------
 
 
-def _result(ttft: float, itl: float = 10.0, tokens: int = 50, total: float = 1000.0,
-            err: str | None = None) -> BenchResult:
+def _result(
+    ttft: float,
+    deltas: tuple[float, ...] = (10.0, 10.0, 10.0),
+    tokens: int = 50,
+    total: float = 1000.0,
+    err: str | None = None,
+) -> BenchResult:
     return BenchResult(
         request_id="x",
         ttft_ms=ttft,
-        itl_median_ms=itl,
+        token_deltas_ms=deltas,
         output_tokens=tokens,
         total_latency_ms=total,
         error=err,
@@ -129,7 +146,7 @@ def test_aggregate_basic_metrics():
 def test_aggregate_filters_errors():
     results = [
         _result(100.0),
-        _result(float("nan"), err="ConnectError: boom"),
+        _result(float("nan"), deltas=(), err="ConnectError: boom"),
         _result(200.0),
     ]
     summary = aggregate(results, wall_clock_s=2.0)
@@ -146,3 +163,130 @@ def test_aggregate_pools_reseeds():
     summary = aggregate(primary, wall_clock_s=2.0, reseeds=[reseed1, reseed2])
     assert summary["n_total"] == 6
     assert summary["n_success"] == 6
+
+
+def test_aggregate_itl_pools_all_token_deltas():
+    """ITL percentiles must reflect the population of token deltas, not a median-of-medians."""
+    results = [
+        _result(100.0, deltas=(5.0, 5.0, 5.0)),       # 3 deltas
+        _result(200.0, deltas=(50.0, 50.0, 50.0)),    # 3 deltas at higher latency
+    ]
+    summary = aggregate(results, wall_clock_s=2.0)
+    # Pooled = [5,5,5,50,50,50] → median 27.5 (or 5 or 50 by nearest-rank, NOT 27.5 with our impl).
+    # Verify the count is right and the distribution isn't collapsed.
+    assert summary["itl_ms"]["n_token_deltas"] == 6
+    # Median over the pooled 6 values; with our nearest-rank impl this is value[2] or value[3].
+    assert summary["itl_ms"]["median"] in {5.0, 50.0}
+    assert summary["itl_ms"]["p95"] == 50.0
+
+
+# ---------------- streaming path (H1 fix) ----------------
+
+
+def _sse_handler(chunks: list[dict]):
+    """Return a MockTransport handler that emits the given chunks as an SSE stream."""
+    body = b""
+    for c in chunks:
+        body += b"data: " + json.dumps(c).encode() + b"\n\n"
+    body += b"data: [DONE]\n\n"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=body,
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_streaming_request_parses_sse():
+    chunks = [
+        {"choices": [{"delta": {"content": "Hello"}}]},
+        {"choices": [{"delta": {"content": " world"}}]},
+        {"choices": [{"delta": {"content": "!"}}]},
+    ]
+    transport = httpx.MockTransport(_sse_handler(chunks))
+    async with httpx.AsyncClient(transport=transport) as client:
+        from inference.bench.sglang_vs_vllm import BenchRequest
+
+        req = BenchRequest(id="t1", prompt="hi", max_tokens=10, metadata={})
+        result = await _one_streaming_request(client, "http://fake", req, "model-x")
+
+    assert result.error is None
+    assert result.output_tokens == 3
+    assert result.ttft_ms == result.ttft_ms  # not NaN
+    assert len(result.token_deltas_ms) == 2  # 3 tokens → 2 inter-token deltas
+
+
+@pytest.mark.asyncio
+async def test_streaming_request_handles_done_terminator():
+    chunks = [{"choices": [{"delta": {"content": "ok"}}]}]
+    transport = httpx.MockTransport(_sse_handler(chunks))
+    async with httpx.AsyncClient(transport=transport) as client:
+        from inference.bench.sglang_vs_vllm import BenchRequest
+
+        req = BenchRequest(id="t1", prompt="hi", max_tokens=10, metadata={})
+        result = await _one_streaming_request(client, "http://fake", req, "model-x")
+
+    assert result.output_tokens == 1
+    assert result.error is None
+
+
+@pytest.mark.asyncio
+async def test_streaming_request_skips_malformed_lines():
+    """SSE lines that aren't valid JSON must be skipped, not crash the request."""
+    body = (
+        b"data: {malformed json\n\n"
+        b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body, headers={"Content-Type": "text/event-stream"})
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as client:
+        from inference.bench.sglang_vs_vllm import BenchRequest
+
+        req = BenchRequest(id="t1", prompt="hi", max_tokens=10, metadata={})
+        result = await _one_streaming_request(client, "http://fake", req, "model-x")
+
+    assert result.output_tokens == 1
+    assert result.error is None
+
+
+@pytest.mark.asyncio
+async def test_streaming_request_captures_http_error():
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "boom"})
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as client:
+        from inference.bench.sglang_vs_vllm import BenchRequest
+
+        req = BenchRequest(id="t1", prompt="hi", max_tokens=10, metadata={})
+        result = await _one_streaming_request(client, "http://fake", req, "model-x")
+
+    assert result.error is not None
+    assert result.ttft_ms != result.ttft_ms  # NaN
+
+
+@pytest.mark.asyncio
+async def test_streaming_request_sanitises_url_from_error():
+    """Error messages must not echo the base_url (could leak query-string secrets)."""
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "fail"})
+
+    transport = httpx.MockTransport(handler)
+    secret_url = "http://internal.example.com/api?token=hunter2"
+    async with httpx.AsyncClient(transport=transport) as client:
+        from inference.bench.sglang_vs_vllm import BenchRequest
+
+        req = BenchRequest(id="t1", prompt="hi", max_tokens=10, metadata={})
+        result = await _one_streaming_request(client, secret_url, req, "model-x")
+
+    assert result.error is not None
+    assert secret_url not in result.error
+    assert "hunter2" not in result.error
