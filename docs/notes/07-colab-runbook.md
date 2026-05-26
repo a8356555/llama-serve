@@ -107,67 +107,58 @@ source .venv/bin/activate
 # 應該看到 Tesla T4, 15GB VRAM
 ```
 
-### Step 1.2 安裝
-```python
-!pip install -q vllm==0.7.0 pyngrok openai
-```
-
-### Step 1.3 登入 HuggingFace
-```python
-from huggingface_hub import login
-login()  # 貼上 HF token
-```
-
-> **備案**：如果 Llama-3.2 還沒被你 HF 帳號 approve，先用 `Qwen/Qwen2.5-3B-Instruct`（不需 license approval）。
-
-### Step 1.4 啟動 vLLM server（背景跑）
-```python
-import subprocess, time
-
-MODEL = "meta-llama/Llama-3.2-3B-Instruct"  # or "Qwen/Qwen2.5-3B-Instruct"
-
-server = subprocess.Popen([
-    "python", "-m", "vllm.entrypoints.openai.api_server",
-    "--model", MODEL,
-    "--port", "8000",
-    "--max-model-len", "4096",
-    "--enable-prefix-caching",
-    "--gpu-memory-utilization", "0.85",
-    "--dtype", "half",
-])
-print(f"Server starting, model={MODEL}")
-time.sleep(180)  # 等 model load ~3 min
-print("Server should be ready")
-```
-
-### Step 1.5 在 Colab 內測試
-```python
-!curl -s http://localhost:8000/v1/models | python -m json.tool
-# 應看到 model id
-```
+### Step 1.2 Clone repo + 設環境變數
 
 ```python
-!curl -s http://localhost:8000/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model":"meta-llama/Llama-3.2-3B-Instruct","messages":[{"role":"user","content":"Hello"}],"max_tokens":20}' \
-  | python -m json.tool
-# 應看到生成回應
+!git clone https://github.com/a8356555/llama-serve.git
+%cd llama-serve
+
+import os
+os.environ["HF_TOKEN"] = "hf_..."           # huggingface.co/settings/tokens
+os.environ["NGROK_AUTH_TOKEN"] = "..."      # dashboard.ngrok.com/get-started/your-authtoken
 ```
 
-### Step 1.6 開 ngrok tunnel
+> **備案**：如果 Llama-3.2 還沒被你 HF 帳號 approve，後面 Step 1.4 設 `MODEL=Qwen/Qwen2.5-3B-Instruct`（不需 license approval）。
+
+### Step 1.3 一次性 setup（~2 min）
+
 ```python
-from pyngrok import ngrok, conf
-
-conf.get_default().auth_token = "你的_NGROK_AUTHTOKEN"
-public_url = ngrok.connect(8000)
-print(f"\n✅ PUBLIC URL:\n{public_url}\n")
-# 把這個 URL 抄到 Mac 上
+!bash scripts/colab_setup.sh
 ```
+
+預期輸出：印出 GPU info、安裝 vLLM、HF 登入。
+
+### Step 1.4 啟 vLLM + ngrok（cell 持續執行 = server 活著）
+
+```python
+!python scripts/colab_serve.py
+```
+
+或換模型：
+```python
+!MODEL=Qwen/Qwen2.5-3B-Instruct python scripts/colab_serve.py
+```
+
+預期輸出（3-5 分鐘後）：
+```
+============================================================
+PUBLIC URL: https://xxxx.ngrok-free.app
+MODEL:      meta-llama/Llama-3.2-3B-Instruct
+============================================================
+
+On your Mac, run:
+  python -m scripts.run_eval_against_endpoint \
+    --base-url https://xxxx.ngrok-free.app \
+    --model meta-llama/Llama-3.2-3B-Instruct \
+    --engine-version vllm-0.7.0
+```
+
+> **這個 cell 不會結束** — 它在持續餵 vLLM server。要關掉就按 cell 的 ⏹️ stop。
 
 ### ✅ Checkpoint 1A
-- Colab notebook 留著別關
+- Colab cell 還在跑（左邊小圓圈轉中）
 - 拿到一個 `https://xxxx.ngrok-free.app` URL
-- 從 Mac 用 curl 測：
+- 從 Mac 測：
 ```bash
 curl https://xxxx.ngrok-free.app/v1/models
 ```
@@ -175,153 +166,22 @@ curl https://xxxx.ngrok-free.app/v1/models
 
 ---
 
-## Phase 1B · Mac 寫 InferenceClient + driver（45 min）
+## Phase 1B · Mac 端執行 eval（5 min）
 
-### Step 1.7 建立 inference/clients/
+> **代碼已就緒** — `inference/clients/openai_compat.py` 和 `scripts/run_eval_against_endpoint.py` 已 land 在 repo（commit `8b48455` + audit fix `244b9c2`），不需要再寫。直接跳到 Step 1.6 跑。
+>
+> 想知道 client / driver 內部長什麼樣，看 [client source](../../inference/clients/openai_compat.py) / [driver source](../../scripts/run_eval_against_endpoint.py)。
 
-```bash
-cd ~/Projects/alan/llama-serve
-mkdir -p inference/clients
-touch inference/clients/__init__.py
-```
-
-### Step 1.8 寫 OpenAI-compat client
-
-建立 `inference/clients/openai_compat.py`：
-
-```python
-"""Generic OpenAI-compatible inference client. Works for any vLLM / SGLang /
-TGI / Ollama / OpenAI / Anthropic-via-LiteLLM endpoint."""
-
-from __future__ import annotations
-
-import time
-
-import httpx
-
-
-class OpenAICompatClient:
-    def __init__(
-        self,
-        base_url: str,
-        model: str,
-        timeout_s: float = 60.0,
-        max_tokens: int = 200,
-    ) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.model = model
-        self.max_tokens = max_tokens
-        self._client = httpx.AsyncClient(timeout=timeout_s)
-
-    async def generate(self, prompt: str, seed: int) -> tuple[str, float]:
-        t0 = time.perf_counter()
-        resp = await self._client.post(
-            f"{self.base_url}/v1/chat/completions",
-            json={
-                "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.0,
-                "max_tokens": self.max_tokens,
-                "seed": seed,
-            },
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        latency_ms = (time.perf_counter() - t0) * 1000
-        return data["choices"][0]["message"]["content"], latency_ms
-
-    async def aclose(self) -> None:
-        await self._client.aclose()
-```
-
-### Step 1.9 寫 driver script
-
-建立 `scripts/run_eval_against_endpoint.py`：
-
-```python
-"""Drive the eval harness against any OpenAI-compatible endpoint.
-
-Usage:
-  python scripts/run_eval_against_endpoint.py \
-      --base-url https://xxxx.ngrok-free.app \
-      --model meta-llama/Llama-3.2-3B-Instruct
-"""
-
-from __future__ import annotations
-
-import argparse
-import asyncio
-import json
-from pathlib import Path
-
-from eval.harness import Harness
-from eval.metadata import default_metadata
-from eval.runners.heuristic import ExactMatch, JSONValidCheck, RegexCheck
-from eval.types import EvalCase
-from inference.clients.openai_compat import OpenAICompatClient
-
-ROOT = Path(__file__).resolve().parents[1]
-GOLDEN = ROOT / "eval" / "golden_set"
-REPORTS = ROOT / "reports"
-
-
-def load_cases() -> list[EvalCase]:
-    cases: list[EvalCase] = []
-    for f in sorted(GOLDEN.glob("*.jsonl")):
-        for line in f.read_text().splitlines():
-            cases.append(EvalCase(**json.loads(line)))
-    return cases
-
-
-async def main(base_url: str, model: str, engine_version: str) -> None:
-    cases = load_cases()
-    print(f"Loaded {len(cases)} cases from {GOLDEN}")
-
-    client = OpenAICompatClient(base_url=base_url, model=model)
-    runners = [ExactMatch(), RegexCheck(), JSONValidCheck()]
-    harness = Harness(client=client, runners=runners)
-
-    metadata = default_metadata(
-        engine_version=engine_version,
-        model_version=model,
-        repo_path=str(ROOT),
-    )
-
-    print(f"Running {len(cases)} × 3 seeds = {len(cases) * 3} generations...")
-    report = await harness.run(cases, metadata=metadata)
-
-    REPORTS.mkdir(exist_ok=True)
-    sha = (metadata.git_sha or "untracked")[:8]
-    out = REPORTS / f"{sha}-{model.split('/')[-1]}.json"
-    out.write_text(report.model_dump_json(indent=2))
-
-    print(f"\n📊 Pass rate: {report.aggregate_pass_rate:.2%}")
-    print(f"   95% CI: [{report.aggregate_ci_95[0]:.2%}, {report.aggregate_ci_95[1]:.2%}]")
-    print(f"\nPer-category:")
-    for cat, rate in report.per_category_pass_rate.items():
-        ci = report.per_category_ci_95[cat]
-        print(f"  {cat:12s}  {rate:.2%}  [{ci[0]:.2%}, {ci[1]:.2%}]")
-    print(f"\n💾 Saved: {out}")
-
-    await client.aclose()
-
-
-if __name__ == "__main__":
-    p = argparse.ArgumentParser()
-    p.add_argument("--base-url", required=True)
-    p.add_argument("--model", default="meta-llama/Llama-3.2-3B-Instruct")
-    p.add_argument("--engine-version", default="vllm-0.7.0")
-    args = p.parse_args()
-    asyncio.run(main(args.base_url, args.model, args.engine_version))
-```
-
-### Step 1.10 跑！
+### Step 1.6 跑！
 
 ```bash
 cd ~/Projects/alan/llama-serve
-.venv/bin/python scripts/run_eval_against_endpoint.py \
+source .venv/bin/activate
+
+python -m scripts.run_eval_against_endpoint \
     --base-url https://xxxx.ngrok-free.app \
-    --model meta-llama/Llama-3.2-3B-Instruct
+    --model meta-llama/Llama-3.2-3B-Instruct \
+    --engine-version vllm-0.7.0
 ```
 
 預期：
