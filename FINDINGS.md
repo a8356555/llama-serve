@@ -1,0 +1,81 @@
+# FINDINGS
+
+> Numbers, surprises, and interpretation. The README's first screen cites this file.
+>
+> **Rule (portfolio-wide):** every finding must be one of — (1) a counter-intuitive
+> number, (2) a trade-off curve nobody bothers to measure, or (3) "my measurement
+> explains why *system X* is designed the way it is" — and must **name a
+> production system** it explains or challenges. A finding that merely confirms
+> common sense does not go here.
+>
+> **Data tables are filled by the harness; every _Interpretation_ block is
+> hand-written by Alan.** Do not let an agent write the interpretation — the
+> interview defense comes from Alan having reasoned through these himself.
+
+Status: **no GPU runs yet.** Tables below are the shapes Phase 1 / Phase 2 fill.
+
+---
+
+## Phase 1 — serving core
+
+### 1.1 Concurrency sweep (per knob configuration)
+
+Source: `results/phase1_sweep.csv` via `inference/bench/sweep_cli.py`.
+Workload: `b_shared_prefix` (long shared system prompt) unless noted.
+
+| knob_label | concurrency | TTFT p50 (ms) | TTFT p99 (ms) | TPOT p50 (ms) | throughput (tok/s) | success |
+|---|---|---|---|---|---|---|
+| _(pending run)_ | 1 | | | | | |
+| _(pending run)_ | 4 | | | | | |
+| _(pending run)_ | 16 | | | | | |
+| _(pending run)_ | 64 | | | | | |
+
+### 1.2 The three A/B comparisons
+
+| Comparison | Expected direction | Measured | Delta |
+|---|---|---|---|
+| Continuous batching on vs off | throughput up, TTFT tail up under load | _(pending)_ | |
+| Prefix caching on vs off (shared-prefix workload) | TTFT down on cache hit | _(pending)_ | |
+| fp16 vs AWQ/GPTQ | throughput up, quality down (see Phase 2) | _(pending)_ | |
+
+**Interpretation (Alan — hand-write; do not auto-fill).**
+`TODO(Alan)`: For each comparison — was the measured direction/magnitude what you
+predicted? Which one surprised you? Name the production system it explains, e.g.
+"prefix-cache hit-rate curve -> this is the curve vLLM's APC and Anthropic prompt
+caching both bill against." Answer the defense questions before writing:
+- What decides TTFT vs TPOT, and which does prefix cache help?
+- Why does continuous batching raise throughput, and what's the cost?
+- How is $/1M tokens computed, and which factor dominates?
+
+---
+
+## Phase 2 — quantization quality drop + judge calibration (the main dish)
+
+### 2.1 Quality drop by task type x quantization
+
+| Task type | fp16 pass rate | AWQ pass rate | Delta (abs) | 95% CI |
+|---|---|---|---|---|
+| Summarization | | | | |
+| Extraction | | | | |
+| QA | | | | |
+
+### 2.2 Judge calibration
+
+| Metric | Value | Notes |
+|---|---|---|
+| Judge<->human agreement (F1) | | on the 60-item hand-labeled subset |
+| Position bias | | swap-order disagreement rate |
+| Length bias | | correlation of score with response length |
+
+**Interpretation (Alan — hand-write).**
+`TODO(Alan)`: The headline sentence — "my judge agrees with humans X% and has a
+Y length bias, so uncalibrated eval numbers should be discounted by Z." Tie to a
+named system (LMSYS Chatbot Arena uses human votes *because* of judge bias; you
+quantified how large that bias is on your tasks).
+
+---
+
+## Retrospective (fill at project end)
+
+`TODO(Alan)`: If you redid this, what would you change? (Required by the
+portfolio's "如果重做會改什麼" defense question.)

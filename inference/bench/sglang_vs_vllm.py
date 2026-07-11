@@ -18,8 +18,9 @@ import json
 import random
 import statistics
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Literal
+from typing import Literal
 
 import httpx
 
@@ -233,11 +234,16 @@ async def run_workload(
     requests: list[BenchRequest],
     model: str,
     api_key: str = "dummy",
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[list[BenchResult], float]:
     """Drive `requests` against `base_url` at `cfg.concurrency`.
 
     Returns (results, total_wall_clock_seconds). Wall-clock measured from start
     of first measured request to completion of last (warmup excluded).
+
+    `transport` is a test seam: pass an `httpx.MockTransport` (or a delay-injecting
+    async stream) to exercise the timing/counting logic without a live server.
+    Defaults to a real transport with connection-level retries.
     """
     sem = asyncio.Semaphore(cfg.concurrency)
     headers = {"Authorization": f"Bearer {api_key}"}
@@ -245,7 +251,7 @@ async def run_workload(
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(connect=10, read=300, write=10, pool=10),
         headers=headers,
-        transport=httpx.AsyncHTTPTransport(retries=2),  # connection-level retries
+        transport=transport or httpx.AsyncHTTPTransport(retries=2),
     ) as client:
         # Warmup is silently degraded only when too few requests to meaningfully split.
         # Cap warmup at n//4 to avoid swallowing the entire dataset.

@@ -15,6 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 serving = ["vllm>=0.7.0"]
+viz = ["matplotlib>=3.8.0"]
 
 [dependency-groups]
 dev = [

@@ -1,0 +1,196 @@
+"""Phase 1 concurrency-sweep harness.
+
+Answers the README proposition's first two numbers — **TTFT and TPOT** — as a
+function of concurrency (1 / 4 / 16 / 64), for one server configuration at a
+time. Three server-side knobs are compared by running the *same* sweep against
+differently-launched vLLM servers and tagging each row:
+
+    1. continuous batching  on / off   (vLLM --max-num-seqs > 1 vs = 1)
+    2. prefix caching        on / off   (vLLM --enable-prefix-caching)
+    3. quantization          fp16 / awq / gptq
+
+The harness itself is server-agnostic: it drives an OpenAI-compatible streaming
+endpoint and records what it measures. It does NOT launch vLLM or set the knobs
+— that happens in `scripts/run_phase1_sweep.sh` on the GPU box. Each sweep run
+appends rows to a CSV keyed by the knob config, so a later plotting pass
+(`plot_sweep.py`) can draw the on/off comparison curves.
+
+Measurement definitions (full methodology: `docs/phases/phase-1-plan.md`):
+
+    TTFT  — wall-clock from request send to first streamed content token.
+    TPOT  — mean inter-token latency of one request = mean(token_deltas_ms).
+            Equivalent to (t_last_token - t_first_token) / (n_output_tokens - 1).
+            Percentiles are taken over the per-request TPOT population.
+
+Streaming measurement primitives (`_one_streaming_request`, `build_workload`,
+`aggregate`, `run_workload`) are reused from `sglang_vs_vllm.py` — this module
+adds the concurrency loop, TPOT, and the tagged-row shape.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import httpx
+
+from inference.bench.sglang_vs_vllm import (
+    BenchResult,
+    EngineName,
+    WorkloadConfig,
+    WorkloadName,
+    _percentile,
+    aggregate,
+    build_workload,
+    run_workload,
+)
+
+# Spec §Phase 1: fixed concurrency ladder. Powers of 4 span single-request
+# latency (1) through the batching-saturation regime (64) in 4 steps — see
+# ADR-004 for why this ladder and not a linear sweep.
+DEFAULT_CONCURRENCY_LEVELS: tuple[int, ...] = (1, 4, 16, 64)
+
+
+@dataclass(frozen=True)
+class KnobConfig:
+    """Which server-side knob combination produced a sweep row.
+
+    The harness cannot verify these (they are set at vLLM launch time); they are
+    provenance labels the operator asserts. `label` is a short human tag used as
+    the series name in plots, e.g. "batching_on", "prefix_off", "awq".
+    """
+
+    label: str
+    batching: str = "on"        # "on" | "off"
+    prefix_cache: str = "on"    # "on" | "off"
+    quantization: str = "fp16"  # "fp16" | "awq" | "gptq"
+
+
+@dataclass(frozen=True)
+class SweepPoint:
+    """One (knob, concurrency) measurement — becomes one CSV row."""
+
+    knob: KnobConfig
+    engine: str
+    model: str
+    workload: str
+    concurrency: int
+    n_requests: int
+    n_success: int
+    n_errors: int
+    success_rate: float
+    ttft_p50_ms: float
+    ttft_p99_ms: float
+    tpot_p50_ms: float
+    tpot_p99_ms: float
+    throughput_tok_s: float
+    throughput_req_s: float
+    wall_clock_s: float
+
+
+def tpot_per_request_ms(result: BenchResult) -> float:
+    """Mean inter-token latency of a single request, in ms.
+
+    Returns NaN when there are no inter-token deltas (0 or 1 output token, or an
+    errored request) — such requests carry no TPOT signal and are excluded from
+    percentiles rather than counted as 0.
+    """
+    if result.error is not None or not result.token_deltas_ms:
+        return float("nan")
+    return sum(result.token_deltas_ms) / len(result.token_deltas_ms)
+
+
+def tpot_percentiles(results: list[BenchResult]) -> tuple[float, float]:
+    """(p50, p99) of per-request TPOT over requests that produced ≥2 tokens."""
+    vals = [
+        t
+        for t in (tpot_per_request_ms(r) for r in results)
+        if t == t  # drop NaN
+    ]
+    return _percentile(vals, 50), _percentile(vals, 99)
+
+
+def summarize_point(
+    knob: KnobConfig,
+    engine: str,
+    model: str,
+    workload: str,
+    concurrency: int,
+    n_requests: int,
+    results: list[BenchResult],
+    wall_clock_s: float,
+) -> SweepPoint:
+    """Fold one concurrency level's raw results into a SweepPoint."""
+    agg = aggregate(results, wall_clock_s)
+    tpot_p50, tpot_p99 = tpot_percentiles(results)
+    return SweepPoint(
+        knob=knob,
+        engine=engine,
+        model=model,
+        workload=workload,
+        concurrency=concurrency,
+        n_requests=n_requests,
+        n_success=agg["n_success"],
+        n_errors=agg["n_errors"],
+        success_rate=agg["success_rate"],
+        ttft_p50_ms=agg["ttft_ms"]["median"],
+        ttft_p99_ms=agg["ttft_ms"]["p99"],
+        tpot_p50_ms=tpot_p50,
+        tpot_p99_ms=tpot_p99,
+        throughput_tok_s=agg["throughput"]["tokens_per_s"],
+        throughput_req_s=agg["throughput"]["requests_per_s"],
+        wall_clock_s=wall_clock_s,
+    )
+
+
+async def run_sweep(
+    engine: EngineName,
+    base_url: str,
+    model: str,
+    knob: KnobConfig,
+    workload: WorkloadName = "b_shared_prefix",
+    n_requests: int = 200,
+    concurrency_levels: tuple[int, ...] = DEFAULT_CONCURRENCY_LEVELS,
+    warmup_requests: int = 20,
+    output_tokens: int = 100,
+    seed: int = 0,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> list[SweepPoint]:
+    """Run one workload at each concurrency level; return one SweepPoint each.
+
+    Every level rebuilds the workload with the same seed so prompt content is
+    held constant across the sweep — concurrency is the only variable. `knob` is
+    attached unchanged to every row as provenance. `transport` is forwarded to
+    `run_workload` as a test seam.
+    """
+    points: list[SweepPoint] = []
+    for concurrency in concurrency_levels:
+        cfg = WorkloadConfig(
+            name=workload,
+            n_requests=n_requests,
+            concurrency=concurrency,
+            seed=seed,
+            warmup_requests=warmup_requests,
+            output_tokens=output_tokens,
+        )
+        requests = build_workload(cfg)
+        results, wall_clock_s = await run_workload(
+            engine=engine,
+            base_url=base_url,
+            cfg=cfg,
+            requests=requests,
+            model=model,
+            transport=transport,
+        )
+        points.append(
+            summarize_point(
+                knob=knob,
+                engine=engine,
+                model=model,
+                workload=workload,
+                concurrency=concurrency,
+                n_requests=n_requests,
+                results=results,
+                wall_clock_s=wall_clock_s,
+            )
+        )
+    return points

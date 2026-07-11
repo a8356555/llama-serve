@@ -12,3 +12,6 @@ benchmark_results/*.json
 !benchmark_results/.gitkeep
 .env
 .DS_Store
+.claude/
+results/*.csv
+results/plots/
