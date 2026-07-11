@@ -1,8 +1,11 @@
 """CLI: run one concurrency sweep against a running endpoint, append to CSV.
 
 Invoke once per server configuration (knob combination). Each invocation drives
-concurrency 1/4/16/64 and appends 4 rows tagged with the knob you assert. Orchestration of
-the server launches + these invocations lives in `scripts/run_phase1_sweep.sh`.
+concurrency 1/4/16/64/256 and appends 5 rows (one per level) tagged with the knob
+you assert. The request count scales per level so the top tiers actually reach
+their in-flight target (see `n_requests_for_level`); `--n-requests` is the floor.
+Orchestration of the server launches + these invocations lives in
+`scripts/run_phase1_sweep.sh`.
 
 Example — batching ON, prefix cache ON, fp16 (the baseline row):
 
@@ -85,7 +88,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prefix-cache", choices=["on", "off"], default="on")
     p.add_argument("--quantization", choices=["fp16", "awq", "gptq"], default="fp16")
     p.add_argument("--gpu", default="unknown", help="GPU label for provenance, e.g. L4 / A10G")
-    p.add_argument("--n-requests", type=int, default=200)
+    p.add_argument("--n-requests", type=int, default=200,
+                   help="per-level floor; high-concurrency levels scale above this "
+                        "so peak in-flight reaches the tier (see n_requests_for_level)")
     p.add_argument("--concurrency", nargs="+", type=int,
                    default=list(DEFAULT_CONCURRENCY_LEVELS))
     p.add_argument("--warmup", type=int, default=20)

@@ -189,9 +189,37 @@ def test_aggregate_pools_reseeds():
     primary = [_result(100.0), _result(200.0)]
     reseed1 = [_result(110.0), _result(210.0)]
     reseed2 = [_result(120.0), _result(220.0)]
-    summary = aggregate(primary, wall_clock_s=2.0, reseeds=[reseed1, reseed2])
+    summary = aggregate(
+        primary, wall_clock_s=2.0, reseeds=[reseed1, reseed2],
+        reseed_wall_clocks=[2.0, 2.0],
+    )
     assert summary["n_total"] == 6
     assert summary["n_success"] == 6
+
+
+def test_aggregate_reseed_throughput_uses_summed_wallclock():
+    """Pooled token count must divide by the SUMMED wall-clock, not the primary.
+
+    3 sequential runs of 100 tokens over 2s each: honest throughput is
+    300 tokens / 6s = 50 tok/s. The old bug divided 300 / 2 = 150 (verifier #2)."""
+    primary = [_result(100.0, tokens=100, total=2000.0)]
+    r1 = [_result(110.0, tokens=100, total=2000.0)]
+    r2 = [_result(120.0, tokens=100, total=2000.0)]
+    summary = aggregate(
+        primary, wall_clock_s=2.0, reseeds=[r1, r2], reseed_wall_clocks=[2.0, 2.0]
+    )
+    assert summary["throughput"]["tokens_per_s"] == pytest.approx(50.0)
+    assert summary["throughput"]["tokens_per_s"] != pytest.approx(150.0)
+    # Request throughput has the same denominator: 3 requests / 6s = 0.5.
+    assert summary["throughput"]["requests_per_s"] == pytest.approx(0.5)
+    assert summary["wall_clock_s"] == pytest.approx(6.0)
+
+
+def test_aggregate_reseeds_require_wall_clocks():
+    """Passing reseeds without their wall-clocks must fail loud, not silently
+    inflate throughput (guards the fix against regression)."""
+    with pytest.raises(ValueError, match="reseed_wall_clocks"):
+        aggregate([_result(100.0)], wall_clock_s=2.0, reseeds=[[_result(110.0)]])
 
 
 def test_aggregate_itl_pools_all_token_deltas():

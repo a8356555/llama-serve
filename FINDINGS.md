@@ -34,6 +34,20 @@ distinct from the engine-A/B harness's **pooled ITL** — always read the header
 | _(pending run)_ | 64 | | | | | |
 | _(pending run)_ | 256 | | | | | |
 
+**Measurement caveats (read before trusting a number):**
+- **`output_tokens` counts SSE content chunks, not verified token counts.** Under
+  vLLM's default (one token per streamed chunk) this equals the token count, so
+  tokens/s is correct — but that is an assumption, not a guarantee. It is not
+  cross-checked against `usage.completion_tokens`; a server that batches multiple
+  tokens per chunk would make throughput read low. Validate once on the real
+  server before quoting tokens/s.
+- **Throughput is goodput, not offered load.** The denominator is total wall-clock
+  including time spent on requests that later errored. At concurrency 256, if
+  requests time out (a deliberately measured regime, see phase-1-plan.md), that
+  time still counts, so throughput there reads *lower* than a
+  successful-requests-only rate would. Read throughput next to `success` in the
+  same row; a high error count means the throughput number is a floor.
+
 ### 1.2 The three A/B comparisons
 
 | Comparison | Expected direction | Measured | Delta |

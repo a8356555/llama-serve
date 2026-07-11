@@ -1,8 +1,8 @@
 """Phase 1 concurrency-sweep harness.
 
 Answers the README proposition's first two numbers — **TTFT and TPOT** — as a
-function of concurrency (1 / 4 / 16 / 64), for one server configuration at a
-time. Three server-side knobs are compared by running the *same* sweep against
+function of concurrency (1 / 4 / 16 / 64 / 256), for one server configuration at
+a time. Three server-side knobs are compared by running the *same* sweep against
 differently-launched vLLM servers and tagging each row:
 
     1. continuous batching  on / off   (vLLM --max-num-seqs > 1 vs = 1)
@@ -50,6 +50,28 @@ from inference.bench.sglang_vs_vllm import (
 # most valuable segment to measure. If 256 times out on real GPU, the timeout is
 # recorded as a finding (errored requests are counted, not silently dropped).
 DEFAULT_CONCURRENCY_LEVELS: tuple[int, ...] = (1, 4, 16, 64, 256)
+
+# A concurrency level only produces its claimed load if there are meaningfully
+# more *measured* requests than in-flight slots — otherwise peak in-flight is
+# capped by the request count, not the semaphore, and the level is fictitious
+# (verifier finding #1: default n=200, warmup 20 → 180 measured never fills 256).
+# Each level is scaled so measured >= SATURATION_FACTOR * concurrency.
+SATURATION_FACTOR: int = 4
+
+
+def n_requests_for_level(
+    base_n_requests: int,
+    concurrency: int,
+    warmup_requests: int,
+    saturation_factor: int = SATURATION_FACTOR,
+) -> int:
+    """Total requests (incl. warmup) so measured >= saturation_factor * concurrency.
+
+    `base_n_requests` is a floor: small levels keep it (statistical power for p99),
+    large levels scale up so peak in-flight can actually reach `concurrency`.
+    """
+    measured_floor = max(base_n_requests, saturation_factor * concurrency)
+    return measured_floor + warmup_requests
 
 
 @dataclass(frozen=True)
@@ -159,16 +181,19 @@ async def run_sweep(
 ) -> list[SweepPoint]:
     """Run one workload at each concurrency level; return one SweepPoint each.
 
-    Every level rebuilds the workload with the same seed so prompt content is
-    held constant across the sweep — concurrency is the only variable. `knob` is
-    attached unchanged to every row as provenance. `transport` is forwarded to
-    `run_workload` as a test seam.
+    Each level rebuilds the workload with the same seed so prompt content is held
+    constant across the sweep — concurrency is the only variable. The request
+    count is scaled *per level* (`n_requests_for_level`) so high-concurrency tiers
+    have enough measured requests to actually reach their in-flight target;
+    `n_requests` is the floor. `knob` is attached unchanged to every row as
+    provenance. `transport` is forwarded to `run_workload` as a test seam.
     """
     points: list[SweepPoint] = []
     for concurrency in concurrency_levels:
+        level_n_requests = n_requests_for_level(n_requests, concurrency, warmup_requests)
         cfg = WorkloadConfig(
             name=workload,
-            n_requests=n_requests,
+            n_requests=level_n_requests,
             concurrency=concurrency,
             seed=seed,
             warmup_requests=warmup_requests,
@@ -190,7 +215,7 @@ async def run_sweep(
                 model=model,
                 workload=workload,
                 concurrency=concurrency,
-                n_requests=n_requests,
+                n_requests=level_n_requests,
                 results=results,
                 wall_clock_s=wall_clock_s,
             )

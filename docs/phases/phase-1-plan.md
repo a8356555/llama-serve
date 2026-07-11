@@ -89,6 +89,10 @@ needed.)
   - `run_sweep(engine, base_url, model, knob, workload, n_requests,
     concurrency_levels, warmup_requests, output_tokens, seed, transport) ->
     list[SweepPoint]`. `transport` is a test seam (mock server).
+  - `n_requests_for_level(base, concurrency, warmup)` — scales each tier so
+    measured ≥ 4× concurrency; `n_requests` is only the floor. Without this, a
+    tier with fewer requests than in-flight slots reports a peak below its label
+    (the c=256 fiction). `SweepPoint.n_requests` records the scaled count.
   - `tpot_per_request_ms`, `tpot_percentiles`, `summarize_point`.
 - **`inference/bench/csv_io.py`** — `CSV_FIELDS` (the on-disk contract, append-only),
   `RunMeta(run_ts, gpu, git_sha)`, `append_points(path, points, meta)` (header
@@ -112,6 +116,9 @@ Dependency versions are locked in `uv.lock`; `vllm` is the `serving` extra,
 | `test_tpot_recovers_known_inter_token_delay` | mis-paired / mis-scaled inter-token deltas |
 | `test_run_sweep_one_point_per_concurrency_level` | dropped/duplicated concurrency levels |
 | `test_run_sweep_surfaces_server_errors` | counting failed requests as successes |
+| `test_run_workload_peak_in_flight_reaches_tier` | a tier not actually reaching its in-flight load (the c=256 fiction) |
+| `test_aggregate_reseed_throughput_uses_summed_wallclock` / `test_aggregate_reseeds_require_wall_clocks` | throughput inflated by dividing pooled tokens by one run's wall-clock |
+| `test_ttft_ignores_role_and_finish_frames` | TTFT starting on the role frame; role/finish frames counted as tokens |
 | `test_csv_round_trips_through_pandas` / `test_point_to_row_emits_blank_for_nan` | CSV corruption, `nan` literal poisoning the table |
 
 ## Task list (≤1hr granularity) — remaining work is GPU-only

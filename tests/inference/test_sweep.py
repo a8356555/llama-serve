@@ -22,10 +22,18 @@ import pytest
 
 from inference.bench.csv_io import CSV_FIELDS, RunMeta, append_points, point_to_row
 from inference.bench.plot_sweep import load_sweep, series_for_metric
-from inference.bench.sglang_vs_vllm import BenchRequest, BenchResult, _one_streaming_request
+from inference.bench.sglang_vs_vllm import (
+    BenchRequest,
+    BenchResult,
+    WorkloadConfig,
+    _one_streaming_request,
+    build_workload,
+    run_workload,
+)
 from inference.bench.sweep import (
     KnobConfig,
     SweepPoint,
+    n_requests_for_level,
     run_sweep,
     summarize_point,
     tpot_per_request_ms,
@@ -45,16 +53,32 @@ class _DelayedSSEStream(httpx.AsyncByteStream):
     whole body at once.
     """
 
-    def __init__(self, n_tokens: int, pre_delay_s: float, inter_delay_s: float) -> None:
+    def __init__(
+        self,
+        n_tokens: int,
+        pre_delay_s: float,
+        inter_delay_s: float,
+        role_frame: bool = False,
+        finish_frame: bool = False,
+    ) -> None:
         self._n_tokens = n_tokens
         self._pre = pre_delay_s
         self._inter = inter_delay_s
+        self._role_frame = role_frame
+        self._finish_frame = finish_frame
 
     async def __aiter__(self):
+        # Real vLLM streams an opening frame carrying delta.role="assistant" with
+        # no content, before any token. TTFT must NOT start on it.
+        if self._role_frame:
+            yield b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
         for i in range(self._n_tokens):
             await asyncio.sleep(self._pre if i == 0 else self._inter)
             chunk = {"choices": [{"delta": {"content": f"t{i}"}}]}
             yield b"data: " + json.dumps(chunk).encode() + b"\n\n"
+        # ...and a closing frame with finish_reason and no content. Not a token.
+        if self._finish_frame:
+            yield b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
         yield b"data: [DONE]\n\n"
 
     async def aclose(self) -> None:
@@ -62,12 +86,58 @@ class _DelayedSSEStream(httpx.AsyncByteStream):
 
 
 def _delayed_transport(
-    n_tokens: int, pre_delay_s: float, inter_delay_s: float
+    n_tokens: int,
+    pre_delay_s: float,
+    inter_delay_s: float,
+    role_frame: bool = False,
+    finish_frame: bool = False,
 ) -> httpx.MockTransport:
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
-            stream=_DelayedSSEStream(n_tokens, pre_delay_s, inter_delay_s),
+            stream=_DelayedSSEStream(
+                n_tokens, pre_delay_s, inter_delay_s, role_frame, finish_frame
+            ),
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    return httpx.MockTransport(handler)
+
+
+class _ConcurrencyTrackingStream(httpx.AsyncByteStream):
+    """Records peak simultaneous in-flight streams via a shared state dict.
+
+    Increments a live counter on first iteration, holds the connection open long
+    enough that peers overlap, then releases on aclose (when the request context
+    exits — the consumer breaks on [DONE] before the generator is exhausted).
+    Lets a test assert a concurrency tier's peak in-flight actually reaches the
+    tier value (verifier finding #1: the measurement target itself must be tested).
+    """
+
+    def __init__(self, state: dict, hold_s: float = 0.05) -> None:
+        self._state = state
+        self._hold = hold_s
+        self._entered = False
+
+    async def __aiter__(self):
+        self._state["active"] += 1
+        self._entered = True
+        self._state["peak"] = max(self._state["peak"], self._state["active"])
+        await asyncio.sleep(self._hold)
+        yield b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
+        yield b"data: [DONE]\n\n"
+
+    async def aclose(self) -> None:
+        if self._entered:
+            self._state["active"] -= 1
+            self._entered = False
+
+
+def _concurrency_transport(state: dict, hold_s: float = 0.05) -> httpx.MockTransport:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            stream=_ConcurrencyTrackingStream(state, hold_s),
             headers={"Content-Type": "text/event-stream"},
         )
 
@@ -105,6 +175,76 @@ async def test_tpot_recovers_known_inter_token_delay():
     assert len(result.token_deltas_ms) == 2  # 3 tokens -> 2 gaps
     tpot = tpot_per_request_ms(result)
     assert 25.0 <= tpot <= 120.0, f"TPOT {tpot} not near injected 40ms"
+
+
+@pytest.mark.asyncio
+async def test_ttft_ignores_role_and_finish_frames():
+    """A role frame arrives immediately (t~0); the first content token after
+    100ms. TTFT must land on the content token, and role/finish frames must not
+    be counted as output tokens (verifier finding #4)."""
+    transport = _delayed_transport(
+        n_tokens=3, pre_delay_s=0.10, inter_delay_s=0.02,
+        role_frame=True, finish_frame=True,
+    )
+    async with httpx.AsyncClient(transport=transport) as client:
+        req = BenchRequest(id="t", prompt="hi", max_tokens=10, metadata={})
+        result = await _one_streaming_request(client, "http://mock", req, "m")
+
+    assert result.error is None
+    assert result.output_tokens == 3, "role/finish frames counted as tokens"
+    assert result.ttft_ms >= 80.0, f"TTFT {result.ttft_ms} landed on the role frame, not content"
+
+
+# ---------------------------------------------------------------------------
+# Peak in-flight concurrency — the dimension the first review missed.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("concurrency", [1, 4, 8])
+async def test_run_workload_peak_in_flight_reaches_tier(concurrency):
+    """The measurement target itself: at tier C, peak simultaneous in-flight
+    requests must actually reach C. With too few requests it silently caps below
+    C (the c=256 bug). n_requests_for_level guarantees enough measured requests."""
+    state = {"active": 0, "peak": 0}
+    transport = _concurrency_transport(state, hold_s=0.05)
+    n = n_requests_for_level(base_n_requests=1, concurrency=concurrency, warmup_requests=0)
+    cfg = WorkloadConfig(
+        name="a_random_short", n_requests=n, concurrency=concurrency,
+        seed=0, warmup_requests=0, output_tokens=10,
+    )
+    reqs = build_workload(cfg)
+    results, _ = await run_workload("vllm", "http://mock", cfg, reqs, "m", transport=transport)
+
+    assert state["peak"] == concurrency, f"peak in-flight {state['peak']} != tier {concurrency}"
+    assert state["active"] == 0, "connections not all released"
+    assert all(r.error is None for r in results)
+
+
+def test_n_requests_for_level_saturates_top_tier():
+    # c=256 must yield >= 4*256 = 1024 *measured* requests (after warmup).
+    n = n_requests_for_level(base_n_requests=200, concurrency=256, warmup_requests=20)
+    assert n - 20 >= 4 * 256
+    assert n == 1024 + 20
+    # Small tiers keep the base floor for p99 statistical power.
+    assert n_requests_for_level(200, 1, 20) == 200 + 20
+    assert n_requests_for_level(200, 4, 20) == 200 + 20
+
+
+@pytest.mark.asyncio
+async def test_run_sweep_scales_n_requests_per_level():
+    """SweepPoint.n_requests must record the scaled per-level count, not the floor,
+    so the CSV honestly reflects how many requests each tier ran."""
+    transport = _delayed_transport(n_tokens=1, pre_delay_s=0.0, inter_delay_s=0.0)
+    points = await run_sweep(
+        engine="vllm", base_url="http://mock", model="m", knob=KnobConfig(label="x"),
+        workload="a_random_short", n_requests=50, concurrency_levels=(4, 64),
+        warmup_requests=0, output_tokens=5, transport=transport,
+    )
+    by_c = {p.concurrency: p for p in points}
+    assert by_c[4].n_requests == 50           # max(50, 4*4) = 50
+    assert by_c[64].n_requests == 4 * 64      # max(50, 256) = 256
+    assert by_c[64].n_success == 4 * 64       # every scaled request actually ran
 
 
 # ---------------------------------------------------------------------------
@@ -169,7 +309,8 @@ async def test_run_sweep_one_point_per_concurrency_level():
 
     assert [p.concurrency for p in points] == [1, 2, 4]
     for p in points:
-        assert p.n_success == 8
+        # Per-level scaling: measured == scaled n_requests, all succeed.
+        assert p.n_success == p.n_requests
         assert p.n_errors == 0
         assert p.knob.label == "batching_on"
         # 3 tokens per response -> TTFT recorded, TPOT computable, throughput > 0.
@@ -193,7 +334,7 @@ async def test_run_sweep_surfaces_server_errors():
         warmup_requests=0,
         transport=httpx.MockTransport(handler),
     )
-    assert points[0].n_errors == 4
+    assert points[0].n_errors == points[0].n_requests
     assert points[0].success_rate == 0.0
     assert math.isnan(points[0].ttft_p50_ms)
 

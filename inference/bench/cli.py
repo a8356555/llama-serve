@@ -63,6 +63,7 @@ async def main(args: argparse.Namespace) -> None:
     )
 
     reseed_results: list[list[BenchResult]] = []
+    reseed_walls: list[float] = []
     for s in args.reseeds[1:]:
         cfg = WorkloadConfig(
             name=args.workload,
@@ -73,7 +74,7 @@ async def main(args: argparse.Namespace) -> None:
             output_tokens=args.output_tokens,
         )
         reqs = build_workload(cfg)
-        results, _ = await run_workload(
+        results, wall = await run_workload(
             engine=args.engine,
             base_url=args.base_url,
             cfg=cfg,
@@ -81,8 +82,11 @@ async def main(args: argparse.Namespace) -> None:
             model=args.model,
         )
         reseed_results.append(results)
+        reseed_walls.append(wall)
 
-    summary = aggregate(primary_results, primary_wall, reseed_results)
+    # Throughput denominator is the summed wall-clock of every run, not just the
+    # primary — reseed runs are sequential (verifier finding #2).
+    summary = aggregate(primary_results, primary_wall, reseed_results, reseed_walls)
     summary["engine"] = args.engine
     summary["workload"] = args.workload
     summary["model"] = args.model

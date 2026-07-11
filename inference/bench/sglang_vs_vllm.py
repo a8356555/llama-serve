@@ -348,14 +348,29 @@ def aggregate(
     results: list[BenchResult],
     wall_clock_s: float,
     reseeds: list[list[BenchResult]] | None = None,
+    reseed_wall_clocks: list[float] | None = None,
 ) -> dict:
     """Aggregate per-request results into a single dict of metrics.
 
-    Pools `results` + every list in `reseeds` for the latency / throughput stats.
-    Wall-clock is taken from the primary `wall_clock_s`; throughput uses the
-    pooled output-token sum / wall_clock_s.
+    Pools `results` + every list in `reseeds` for the latency stats. Throughput
+    pools the token/request counts across all runs and divides by the **summed**
+    wall-clock: `wall_clock_s + sum(reseed_wall_clocks)`. Dividing pooled counts
+    by only the primary `wall_clock_s` inflates throughput by ~len(runs)x — the
+    reseed runs are sequential, so their wall-clock must be added to the
+    denominator (verifier finding #2).
+
+    To make that inflation impossible to reintroduce silently: if `reseeds` is
+    given, `reseed_wall_clocks` is required and must match it in length.
     """
-    all_runs = [results] + (reseeds or [])
+    reseeds = reseeds or []
+    if reseeds and (reseed_wall_clocks is None or len(reseed_wall_clocks) != len(reseeds)):
+        raise ValueError(
+            "reseed_wall_clocks must be provided and match len(reseeds); "
+            "throughput needs the summed wall-clock of every pooled run"
+        )
+    total_wall_s = wall_clock_s + sum(reseed_wall_clocks or [])
+
+    all_runs = [results, *reseeds]
     flat = [r for run in all_runs for r in run]
     success = [
         r for r in flat
@@ -372,15 +387,15 @@ def aggregate(
     output_toks = [r.output_tokens for r in success]
     total_output_tokens = sum(output_toks)
 
-    request_throughput = (len(success) / wall_clock_s) if wall_clock_s > 0 else 0.0
-    token_throughput = (total_output_tokens / wall_clock_s) if wall_clock_s > 0 else 0.0
+    request_throughput = (len(success) / total_wall_s) if total_wall_s > 0 else 0.0
+    token_throughput = (total_output_tokens / total_wall_s) if total_wall_s > 0 else 0.0
 
     return {
         "n_total": len(flat),
         "n_success": len(success),
         "n_errors": n_errors,
         "success_rate": (len(success) / len(flat)) if flat else 0.0,
-        "wall_clock_s": wall_clock_s,
+        "wall_clock_s": total_wall_s,
         "ttft_ms": {
             "median": _percentile(ttfts, 50),
             "p95": _percentile(ttfts, 95),

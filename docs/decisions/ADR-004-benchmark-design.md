@@ -82,6 +82,14 @@ population. The operator-facing "how fast does each user's stream feel" number.
   for continuity).
 - Running to 256 captures the queue-collapse / p99-cliff regime, the segment a
   deployment most needs to know and that a saturation-stopping ladder never sees.
+- **Per-level request scaling keeps the top tier honest.** A concurrency level
+  only produces its claimed load if measured requests ≥ ~4× the level, otherwise
+  peak in-flight is capped by the request count (verifier finding #1). Each level
+  scales to `max(floor, 4×concurrency) + warmup`. Cost impact: one config's five
+  tiers run ≈ 200+200+200+256+1024 ≈ 1.9k measured requests × ~100 output tokens
+  ≈ 190k tokens; on a spot L4 at 3B (~2–3k tok/s aggregate) that is a few minutes
+  of generation — pennies, well inside the US$5/run cap. If the 2k prefill pushes
+  a config over the cap, drop to a 1k prefix (§Decision 2) before shrinking tiers.
 - Reusing the seeded workload generator means the Phase 1 sweep and the future
   engine-A/B benchmark draw from the same prompt distribution — comparable.
 
