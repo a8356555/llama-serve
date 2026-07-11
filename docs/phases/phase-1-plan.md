@@ -10,8 +10,10 @@
 ## Goal
 
 Produce the three numbers — TTFT, TPOT, throughput — as a function of concurrency
-(1/4/16/64) for Llama-3.2-3B on vLLM, under three server-knob comparisons
+(1/4/16/64/256) for Llama-3.2-3B on vLLM, under three server-knob comparisons
 (continuous batching, prefix caching, quantization), with reproducible provenance.
+Headline workload is the **2k-token shared prefix** (`d_shared_prefix_2k`); the
+500-token `b_shared_prefix` is an optional sensitivity check (ADR-004 §2).
 
 ## Measurement methodology (definitions are load-bearing — defend these)
 
@@ -23,15 +25,21 @@ first token — measuring from the first token is the classic bug that reports T
 ≈ 0. This is asserted by `test_ttft_measured_from_request_send_not_first_token`
 (injects a 120 ms head delay, requires TTFT ≥ 90 ms).
 
-### TPOT — Time Per Output Token
+### TPOT — Time Per Output Token (the headline; per-request mean ITL)
 
 Per request: the **mean inter-token latency** over that request's streamed
 tokens, `mean(token_deltas_ms)`. Equivalent to
 `(t_last_token − t_first_token) / (n_output_tokens − 1)`. Requests with 0 or 1
 output tokens carry no TPOT signal and are excluded (NaN), not counted as 0.
 Reported percentiles (p50/p99) are taken over the **per-request** TPOT
-population. (Distinct from ITL percentiles in the engine-A/B harness, which pool
-*all* token deltas — see note below.)
+population. This is the operator SLO view — "how fast does each user's stream
+feel." Ratified as the headline metric (ADR-004 §3, Alan 2026-07-11).
+
+**Two distinct token-cadence numbers — always label which:**
+- **TPOT (per-request mean ITL)** — this one; the sweep's `tpot_p50/p99` columns.
+- **ITL (pooled)** — the engine-A/B aggregator pools *all* token deltas across
+  requests for a population view of token cadence. Different denominator, not
+  interchangeable. Every table header in README / FINDINGS names which is shown.
 
 ### Throughput
 
@@ -45,6 +53,16 @@ Nearest-rank on the sorted sample: `k = round((p/100)·(n−1))`. p99 on a small
 sample degenerates toward the max — call sizes ≥ ~200 requests so p99 is
 meaningful. (Bootstrap CIs on TTFT p95 are available in the engine-A/B
 aggregator; wire them into the sweep if a comparison is close.)
+
+### Concurrency 256 and the queue-collapse regime
+
+The ladder deliberately runs to 256, past batching saturation, because the p99
+blow-up point (where the queue can't drain and tail latency explodes) is the most
+informative segment — it's the SLO cliff a real deployment must stay left of. If
+256 exceeds the request read timeout on the test GPU, the resulting errors are a
+**finding**, not a failure: they are counted in `n_errors` / `success_rate`, and
+the concurrency at which success rate falls off is reported. Do not raise the
+timeout to hide it.
 
 ### Warmup
 
@@ -76,7 +94,8 @@ needed.)
   `RunMeta(run_ts, gpu, git_sha)`, `append_points(path, points, meta)` (header
   written once), `git_sha()`.
 - **`inference/bench/sweep_cli.py`** — one invocation per server configuration;
-  appends 4 rows.
+  appends one row per concurrency level (5: 1/4/16/64/256). Default workload
+  `d_shared_prefix_2k`.
 - **`inference/bench/plot_sweep.py`** — `load_sweep`, `series_for_metric` (pure,
   tested), `plot_all` (matplotlib, optional `viz` extra).
 - **`scripts/run_phase1_sweep.sh`** — GPU-box orchestration: server launch flags
@@ -103,6 +122,9 @@ Dependency versions are locked in `uv.lock`; `vllm` is the `serving` extra,
 - [ ] T1.4 Relaunch with `--max-num-seqs 1` (batching off); sweep; append.
 - [ ] T1.5 Relaunch with prefix caching off; sweep; append.
 - [ ] T1.6 Launch AWQ (or GPTQ) build; sweep; append.
+- [ ] T1.6b (optional) `RUN_SENSITIVITY=1` — 500-tok `b_shared_prefix` sweep on the
+      baseline config → `results/phase1_sensitivity_500.csv`, to confirm the 2k
+      headline isn't a prefix-length artifact.
 - [ ] T1.7 `plot_sweep` → `results/plots/*.png`; pick the hero curve.
 - [ ] T1.8 Record GPU spend in `docs/BENCHMARKS.md`; confirm under the US$50 cap.
 - [ ] T1.9 **Alan:** hand-write FINDINGS §1 interpretation + self-test the four
@@ -110,6 +132,8 @@ Dependency versions are locked in `uv.lock`; `vllm` is the `serving` extra,
 
 ## Cost cap
 
-US$50 total for Phase 1; a single sweep run should stay < US$5. If the running
-tally in `docs/BENCHMARKS.md` crosses US$40 with knobs still unmeasured, stop and
-review (drop a knob or reduce `n_requests`), don't silently blow the cap.
+US$50 total for Phase 1; a single sweep run should stay < US$5. **If the 2k
+headline workload pushes a single sweep over US$5, fall back to a 1k prefix**
+(ADR-004 §2 revisit condition) before dropping knobs. If the running tally in
+`docs/BENCHMARKS.md` crosses US$40 with knobs still unmeasured, stop and review
+(drop a knob or reduce `n_requests`), don't silently blow the cap.

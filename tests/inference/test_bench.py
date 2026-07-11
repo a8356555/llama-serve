@@ -18,7 +18,6 @@ from inference.bench.sglang_vs_vllm import (
     build_workload,
 )
 
-
 # ---------------- build_workload ----------------
 
 
@@ -52,6 +51,36 @@ def test_build_workload_b_shared_prefix_actually_shared():
     first_prefix = reqs[0].prompt[:common_prefix_len]
     for r in reqs[1:]:
         assert r.prompt[:common_prefix_len] == first_prefix, "B-workload prefix not shared"
+
+
+def test_build_workload_d_2k_prefix_actually_shared():
+    cfg = WorkloadConfig(name="d_shared_prefix_2k", n_requests=20, concurrency=4, seed=1)
+    reqs = build_workload(cfg)
+    assert len(reqs) == 20
+    assert all(r.metadata["workload"] == "d" for r in reqs)
+    # ~2000 shared tokens -> at least ~6000 shared chars; check a generous prefix.
+    common_prefix_len = 5000
+    first_prefix = reqs[0].prompt[:common_prefix_len]
+    for r in reqs[1:]:
+        assert r.prompt[:common_prefix_len] == first_prefix, "D-workload prefix not shared"
+
+
+def test_build_workload_d_2k_prefix_longer_than_b_500():
+    """The headline 2k workload must have a materially longer shared prefix than
+    the 500-tok sensitivity workload — otherwise it isn't the thing it claims."""
+    d = build_workload(WorkloadConfig(name="d_shared_prefix_2k", n_requests=4, concurrency=1, seed=1))
+    b = build_workload(WorkloadConfig(name="b_shared_prefix", n_requests=4, concurrency=1, seed=1))
+    # Compare shared-prefix length by common prefix across the workload's own requests.
+    def shared_len(reqs):
+        p0 = reqs[0].prompt
+        n = len(p0)
+        for r in reqs[1:]:
+            i = 0
+            while i < n and i < len(r.prompt) and r.prompt[i] == p0[i]:
+                i += 1
+            n = min(n, i)
+        return n
+    assert shared_len(d) > 2 * shared_len(b), "2k prefix not clearly longer than 500-tok"
 
 
 def test_build_workload_c_multi_turn_structure():

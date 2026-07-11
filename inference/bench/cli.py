@@ -124,7 +124,8 @@ if __name__ == "__main__":
     p.add_argument("--base-url", required=True)
     p.add_argument("--model", required=True)
     p.add_argument("--workload",
-                   choices=["a_random_short", "b_shared_prefix", "c_multi_turn"],
+                   choices=["a_random_short", "b_shared_prefix", "c_multi_turn",
+                            "d_shared_prefix_2k"],
                    required=True)
     p.add_argument("--n-requests", type=int, default=200)
     p.add_argument("--concurrency", type=int, default=16)

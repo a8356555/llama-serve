@@ -10,7 +10,7 @@ Example — batching ON, prefix cache ON, fp16 (the baseline row):
         --engine vllm \\
         --base-url http://localhost:8000/v1 \\
         --model meta-llama/Llama-3.2-3B-Instruct \\
-        --workload b_shared_prefix \\
+        --workload d_shared_prefix_2k \\
         --knob-label batching_on --batching on --prefix-cache on --quantization fp16 \\
         --gpu L4 \\
         --out results/phase1_sweep.csv
@@ -74,8 +74,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", required=True)
     p.add_argument(
         "--workload",
-        choices=["a_random_short", "b_shared_prefix", "c_multi_turn"],
-        default="b_shared_prefix",
+        choices=["a_random_short", "b_shared_prefix", "c_multi_turn", "d_shared_prefix_2k"],
+        default="d_shared_prefix_2k",
+        help="d_shared_prefix_2k = headline 2k-tok shared prefix; "
+             "b_shared_prefix = 500-tok sensitivity check",
     )
     p.add_argument("--knob-label", required=True,
                    help="short series name for plots, e.g. batching_on / prefix_off / awq")

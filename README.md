@@ -27,10 +27,12 @@ screen and the eventual writeup are built around.
 ## What exists today (runs on this machine, no GPU)
 
 - **`inference/`** — an OpenAI-compatible streaming client and a benchmark
-  harness that measures TTFT / TPOT / throughput. The Phase 1
-  [concurrency-sweep harness](inference/bench/sweep.py) sweeps concurrency
-  1/4/16/64 and tags each row with the server knob combination (batching /
-  prefix-cache / quantization) so on/off curves can be plotted from one CSV.
+  harness that measures TTFT / **TPOT (per-request mean inter-token latency)** /
+  throughput. The Phase 1 [concurrency-sweep harness](inference/bench/sweep.py)
+  sweeps concurrency 1/4/16/64/256 (the top of the ladder deliberately probes the
+  queue-collapse regime) on a 2k-token shared-prefix workload, tagging each row
+  with the server knob combination (batching / prefix-cache / quantization) so
+  on/off curves plot from one CSV.
 - **`eval/`** — an eval harness (bootstrap CIs, paired McNemar regression gate)
   plus the scaffolding for a **calibrated** LLM-as-judge: golden set, calibration
   authoring rules, and a judge-selection pilot. Governed by

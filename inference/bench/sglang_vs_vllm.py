@@ -2,10 +2,12 @@
 
 Implements the spec in docs/notes/04-w2-sglang-benchmark-spec.md.
 
-Three workloads:
+Four workloads:
     A. random_short      — random 50-200 tok prompts, no shared structure.
     B. shared_prefix     — fixed 400-tok system + 100-tok retrieval + 50-tok query suffix.
     C. multi_turn        — 50 convos x 4 turns, shared 200-tok system prompt growing per turn.
+    D. shared_prefix_2k  — ~2000-tok shared prefix (headline Phase 1 workload; B is the
+                           500-tok sensitivity check). See ADR-004 §2.
 
 Metrics emitted: TTFT median/p95/p99 + bootstrap CI, ITL median, output tokens,
 total wall-clock, request throughput, success rate. Per-engine, per-workload.
@@ -24,7 +26,9 @@ from typing import Literal
 
 import httpx
 
-WorkloadName = Literal["a_random_short", "b_shared_prefix", "c_multi_turn"]
+WorkloadName = Literal[
+    "a_random_short", "b_shared_prefix", "c_multi_turn", "d_shared_prefix_2k"
+]
 EngineName = Literal["vllm", "sglang"]
 
 
@@ -100,6 +104,14 @@ _SHARED_RAG_DOC_B = "Retrieved document: " + _deterministic_filler("rag_doc_b", 
 _SHARED_SYSTEM_C = (
     "You are a helpful assistant. " + _deterministic_filler("system_c", 195)
 )
+# Headline Phase 1 prefix (~2000 shared tokens): production system prompts / RAG
+# contexts are typically 1-4k, and a 3B model's prefill is cheap enough that a
+# 500-tok prefix's cache effect can drown in noise (ADR-004 §2, ratified).
+_SHARED_SYSTEM_2K = (
+    "You are a helpful assistant that answers questions about LLM serving. "
+    + _deterministic_filler("system_2k", 1900)
+)
+_SHARED_RAG_DOC_2K = "Retrieved document: " + _deterministic_filler("rag_doc_2k", 95)
 
 
 def build_workload(cfg: WorkloadConfig) -> list[BenchRequest]:
@@ -127,6 +139,17 @@ def build_workload(cfg: WorkloadConfig) -> list[BenchRequest]:
                 prompt=prompt,
                 max_tokens=cfg.output_tokens,
                 metadata={"workload": "b", "approx_shared_tokens": 500},
+            ))
+
+    elif cfg.name == "d_shared_prefix_2k":
+        for i in range(cfg.n_requests):
+            suffix = _random_textual_prompt(rng, 50)
+            prompt = f"{_SHARED_SYSTEM_2K}\n\n{_SHARED_RAG_DOC_2K}\n\nQuestion: {suffix}"
+            requests.append(BenchRequest(
+                id=f"d-{i:04d}",
+                prompt=prompt,
+                max_tokens=cfg.output_tokens,
+                metadata={"workload": "d", "approx_shared_tokens": 2000},
             ))
 
     elif cfg.name == "c_multi_turn":

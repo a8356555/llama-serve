@@ -44,10 +44,12 @@ from inference.bench.sglang_vs_vllm import (
     run_workload,
 )
 
-# Spec §Phase 1: fixed concurrency ladder. Powers of 4 span single-request
-# latency (1) through the batching-saturation regime (64) in 4 steps — see
-# ADR-004 for why this ladder and not a linear sweep.
-DEFAULT_CONCURRENCY_LEVELS: tuple[int, ...] = (1, 4, 16, 64)
+# Concurrency ladder (ADR-004 §1, ratified by Alan 2026-07-11). Powers of 4 from
+# single-request latency (1) through batching saturation and into the queue-
+# collapse regime (256) where the p99 blow-up lives — that regime is itself the
+# most valuable segment to measure. If 256 times out on real GPU, the timeout is
+# recorded as a finding (errored requests are counted, not silently dropped).
+DEFAULT_CONCURRENCY_LEVELS: tuple[int, ...] = (1, 4, 16, 64, 256)
 
 
 @dataclass(frozen=True)
@@ -147,7 +149,7 @@ async def run_sweep(
     base_url: str,
     model: str,
     knob: KnobConfig,
-    workload: WorkloadName = "b_shared_prefix",
+    workload: WorkloadName = "d_shared_prefix_2k",
     n_requests: int = 200,
     concurrency_levels: tuple[int, ...] = DEFAULT_CONCURRENCY_LEVELS,
     warmup_requests: int = 20,

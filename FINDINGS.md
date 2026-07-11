@@ -21,14 +21,18 @@ Status: **no GPU runs yet.** Tables below are the shapes Phase 1 / Phase 2 fill.
 ### 1.1 Concurrency sweep (per knob configuration)
 
 Source: `results/phase1_sweep.csv` via `inference/bench/sweep_cli.py`.
-Workload: `b_shared_prefix` (long shared system prompt) unless noted.
+Workload: `d_shared_prefix_2k` (2k-token shared prefix, the headline) unless
+noted; `b_shared_prefix` (500-tok) is an optional sensitivity check.
+TPOT column = **per-request mean inter-token latency** (operator SLO view),
+distinct from the engine-A/B harness's **pooled ITL** — always read the header.
 
-| knob_label | concurrency | TTFT p50 (ms) | TTFT p99 (ms) | TPOT p50 (ms) | throughput (tok/s) | success |
+| knob_label | concurrency | TTFT p50 (ms) | TTFT p99 (ms) | TPOT p50 (per-req mean ITL, ms) | throughput (tok/s) | success |
 |---|---|---|---|---|---|---|
 | _(pending run)_ | 1 | | | | | |
 | _(pending run)_ | 4 | | | | | |
 | _(pending run)_ | 16 | | | | | |
 | _(pending run)_ | 64 | | | | | |
+| _(pending run)_ | 256 | | | | | |
 
 ### 1.2 The three A/B comparisons
 
